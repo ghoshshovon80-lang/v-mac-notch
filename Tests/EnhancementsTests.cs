@@ -7,6 +7,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Xml.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using VNotch.Controllers;
@@ -279,8 +281,8 @@ public sealed class EnhancementsTests
                                 new SystemMonitorInfo { CpuTempCelsius = 58.2, GpuTempCelsius = 71.6 },
                                 new BatteryInfo { HasBattery = true, Percentage = 84, IsCharging = true });
                             Assert.Equal("⚡ 84%", mainWindow.HardwareBatteryText.Text);
-                            Assert.Equal("CPU 58°C", mainWindow.HardwareCpuTempText.Text);
-                            Assert.Equal("GPU 72°C", mainWindow.HardwareGpuTempText.Text);
+                            Assert.Equal("C 58°", mainWindow.HardwareCpuTempText.Text);
+                            Assert.Equal("G 72°", mainWindow.HardwareGpuTempText.Text);
                             Assert.Equal("⚡ 84%", mainWindow.CollapsedBatteryText.Text);
                             Assert.Equal("CPU 58°C", mainWindow.CollapsedCpuTempText.Text);
                             Assert.Equal("GPU 72°C", mainWindow.CollapsedGpuTempText.Text);
@@ -294,8 +296,8 @@ public sealed class EnhancementsTests
                                 new SystemMonitorInfo { CpuTempCelsius = double.NaN, GpuTempCelsius = double.NaN },
                                 new BatteryInfo { HasBattery = false });
                             Assert.Equal("AC", mainWindow.HardwareBatteryText.Text);
-                            Assert.Equal("CPU --°C", mainWindow.HardwareCpuTempText.Text);
-                            Assert.Equal("GPU --°C", mainWindow.HardwareGpuTempText.Text);
+                            Assert.Equal("C --°", mainWindow.HardwareCpuTempText.Text);
+                            Assert.Equal("G --°", mainWindow.HardwareGpuTempText.Text);
                             Assert.Equal("AC", mainWindow.CollapsedBatteryText.Text);
                             Assert.Equal("CPU --°C", mainWindow.CollapsedCpuTempText.Text);
                             Assert.Equal("GPU --°C", mainWindow.CollapsedGpuTempText.Text);
@@ -350,14 +352,21 @@ public sealed class EnhancementsTests
     [Fact]
     public void RebrandingAndSocialLinks_AreStrictlyUpdatedAndFreeOfLegacyUrls()
     {
-        Assert.Equal("https://github.com/ghoshshovon80-lang/v-mac-notch/releases", AppIntegrityService.OfficialReleasesUrl);
+        Assert.Equal("https://github.com/ghoshshovon80-lang/v-mac-notch", AppLinks.GitHubRepositoryUrl);
+        Assert.Equal("https://github.com/ghoshshovon80-lang/v-mac-notch.git", AppLinks.GitHubCloneUrl);
+        Assert.Equal("https://github.com/ghoshshovon80-lang/v-mac-notch/releases", AppLinks.GitHubReleasesUrl);
+        Assert.Equal("https://discord.gg/KW2n6pPSf", AppLinks.DiscordInviteUrl);
+        Assert.Equal("https://www.facebook.com/share/1A2nXjcFwF/", AppLinks.FacebookProfileUrl);
+
+        Assert.Equal(AppLinks.GitHubReleasesUrl, AppIntegrityService.OfficialReleasesUrl);
         Assert.StartsWith("V-Mac-Notch/", AppVersion.UserAgent, StringComparison.Ordinal);
-        Assert.Contains("https://github.com/ghoshshovon80-lang/v-mac-notch", AppVersion.UserAgent, StringComparison.Ordinal);
+        Assert.Contains(AppLinks.GitHubRepositoryUrl, AppVersion.UserAgent, StringComparison.Ordinal);
 
         string repoRoot = FindRepoRoot();
         string[] legacyTokens = ["w0otdev", "rain.107", "rainaku", "GqdpQNyHd", "v-notch.vercel.app", "PhuocLe678"];
         string[] checkedFiles =
         [
+            "Services/AppLinks.cs",
             "Windows/MainWindow.xaml",
             "Windows/SettingsWindow.xaml",
             "Windows/SettingsWindow.Actions.cs",
@@ -380,21 +389,21 @@ public sealed class EnhancementsTests
 
         string actions = File.ReadAllText(Path.Combine(repoRoot, "Windows/SettingsWindow.Actions.cs"));
         string controls = File.ReadAllText(Path.Combine(repoRoot, "Windows/SettingsWindow.Controls.cs"));
-        Assert.Contains("https://github.com/ghoshshovon80-lang/v-mac-notch", actions, StringComparison.Ordinal);
+        Assert.Contains("AppLinks.GitHubRepositoryUrl", actions, StringComparison.Ordinal);
         Assert.DoesNotContain("issues/new", actions, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("discussions", actions, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("https://discord.gg/KW2n6pPSf", controls, StringComparison.Ordinal);
+        Assert.Contains("AppLinks.DiscordInviteUrl", controls, StringComparison.Ordinal);
         Assert.Contains("DiscordInviteUrl", actions, StringComparison.Ordinal);
-        Assert.Contains("https://www.facebook.com/share/1A2nXjcFwF/", actions, StringComparison.Ordinal);
+        Assert.Contains("AppLinks.FacebookProfileUrl", actions, StringComparison.Ordinal);
 
         var launched = new System.Collections.Generic.List<string>();
         var previousOverride = SafeLauncher.ExternalLinkOverride;
         try
         {
             SafeLauncher.ExternalLinkOverride = url => { launched.Add(url); return true; };
-            Assert.True(SafeLauncher.TryOpenExternalLink("https://github.com/ghoshshovon80-lang/v-mac-notch"));
-            Assert.True(SafeLauncher.TryOpenExternalLink("https://discord.gg/KW2n6pPSf"));
-            Assert.True(SafeLauncher.TryOpenExternalLink("https://www.facebook.com/share/1A2nXjcFwF/"));
+            Assert.True(SafeLauncher.TryOpenExternalLink(AppLinks.GitHubRepositoryUrl));
+            Assert.True(SafeLauncher.TryOpenExternalLink(AppLinks.DiscordInviteUrl));
+            Assert.True(SafeLauncher.TryOpenExternalLink(AppLinks.FacebookProfileUrl));
             Assert.False(SafeLauncher.TryOpenExternalLink("javascript:alert(1)"));
             Assert.Equal(
                 [
@@ -408,6 +417,188 @@ public sealed class EnhancementsTests
         {
             SafeLauncher.ExternalLinkOverride = previousOverride;
         }
+    }
+
+    [Fact]
+    public void DocsScreenshots_RenderWhenRequested()
+    {
+        if (Environment.GetEnvironmentVariable("VNOTCH_CAPTURE_DOCS_SCREENSHOTS") != "1")
+        {
+            return;
+        }
+
+        Exception? failure = null;
+
+        void ExecuteOnSta()
+        {
+            try
+            {
+                BackgroundTestWindows.EnsureApplicationResources();
+                string repoRoot = FindRepoRoot();
+                string outDir = Path.Combine(repoRoot, "Assets", "readme");
+                Directory.CreateDirectory(outDir);
+
+                var settings = new NotchSettings
+                {
+                    EnableDynamicIslandMode = true,
+                    DynamicIslandWidth = 220,
+                    DynamicIslandHeight = 38,
+                    EnableSpotlight = false,
+                    AutoCheckUpdates = false,
+                    EnableWeather = false,
+                };
+                var settingsService = new FakeSettingsService(settings);
+                var startupManager = new StubStartupManager(true);
+                var settingsAppService = new SettingsApplicationService(settingsService, startupManager);
+
+                string tempClipboardRoot = Path.Combine(Path.GetTempPath(), $"vnotch_docs_shot_{Guid.NewGuid():N}");
+                Directory.CreateDirectory(tempClipboardRoot);
+                try
+                {
+                    var services = new ServiceCollection();
+                    ServiceConfigurator.ConfigureServices(services);
+                    services.AddSingleton<ISettingsService>(settingsService);
+                    services.AddSingleton<IStartupManager>(startupManager);
+                    services.AddSingleton<ISettingsApplicationService>(settingsAppService);
+                    services.AddSingleton<IMediaDetectionService>(new FakeMediaDetectionService());
+                    services.AddSingleton<IDispatcherService>(new FakeDispatcherService());
+                    services.AddSingleton<ISpotlightController>(new NoOpSpotlightController());
+                    using ServiceProvider provider = services.BuildServiceProvider();
+
+                    var clipboardStore = new ClipboardHistoryStore(tempClipboardRoot);
+                    try
+                    {
+                        var mainWindow = new MainWindow(
+                            settingsService,
+                            provider.GetRequiredService<IMediaDetectionService>(),
+                            provider.GetRequiredService<ShellViewModel>(),
+                            provider.GetRequiredService<IUpdateService>(),
+                            provider.GetRequiredService<IModuleLifecycleManager>(),
+                            provider.GetRequiredService<BatteryModule>(),
+                            provider.GetRequiredService<CalendarModule>(),
+                            provider.GetRequiredService<BluetoothModule>(),
+                            provider.GetRequiredService<PrivacyIndicatorModule>(),
+                            provider.GetRequiredService<WeatherModule>(),
+                            provider.GetRequiredService<SystemMonitorModule>(),
+                            provider.GetRequiredService<ISpotlightController>(),
+                            provider.GetRequiredService<NotchTransitionCoordinator>(),
+                            clipboardStore,
+                            provider.GetRequiredService<Func<AudioMixerService>>(),
+                            provider.GetRequiredService<Func<IVolumeService>>(),
+                            settingsAppService);
+                        try
+                        {
+                            mainWindow.UpdateMainHardwareTelemetry(
+                                new SystemMonitorInfo { CpuTempCelsius = 54.0, GpuTempCelsius = 61.0 },
+                                new BatteryInfo { HasBattery = true, Percentage = 86, IsCharging = true });
+
+                            // 1. Capture Collapsed / Idle Hardware Monitoring Pill
+                            mainWindow.ExpandedContent.Visibility = Visibility.Collapsed;
+                            mainWindow.ExpandedContent.Opacity = 0;
+                            mainWindow.CollapsedContent.Visibility = Visibility.Visible;
+                            mainWindow.CollapsedContent.Opacity = 1;
+                            double idleWidth = (double)typeof(MainWindow)
+                                .GetMethod("GetCollapsedWidth", BindingFlags.Instance | BindingFlags.NonPublic)!
+                                .Invoke(mainWindow, null)!;
+                            mainWindow.NotchBorder.Width = idleWidth;
+                            mainWindow.NotchBorder.Height = 38;
+                            mainWindow.NotchBorder.CornerRadius = new CornerRadius(19);
+                            mainWindow.NotchBorder.Measure(new Size(idleWidth, 38));
+                            mainWindow.NotchBorder.Arrange(new Rect(0, 0, idleWidth, 38));
+                            mainWindow.NotchBorder.UpdateLayout();
+                            SaveFramedVisualPng(mainWindow.NotchBorder, idleWidth, 38, Path.Combine(outDir, "idle-hardware-pill.png"));
+
+                            // 2. Capture Expanded Notch Hub (Media Controls, Quick Clipboard & File Shelf, Calendar, Telemetry)
+                            mainWindow.CollapsedContent.Visibility = Visibility.Collapsed;
+                            mainWindow.CollapsedContent.Opacity = 0;
+                            mainWindow.ExpandedContent.Visibility = Visibility.Visible;
+                            mainWindow.ExpandedContent.Opacity = 1;
+                            mainWindow.QuickClipboardPreviewText.Text = "git push -u origin main";
+                            mainWindow.QuickFileShelfCountText.Text = "3 files";
+                            const double expWidth = 500;
+                            const double expHeight = 166;
+                            mainWindow.NotchBorder.Width = expWidth;
+                            mainWindow.NotchBorder.Height = expHeight;
+                            mainWindow.NotchBorder.CornerRadius = new CornerRadius(24);
+                            mainWindow.NotchBorder.Measure(new Size(expWidth, expHeight));
+                            mainWindow.NotchBorder.Arrange(new Rect(0, 0, expWidth, expHeight));
+                            mainWindow.NotchBorder.UpdateLayout();
+                            SaveFramedVisualPng(mainWindow.NotchBorder, expWidth, expHeight, Path.Combine(outDir, "expanded-notch-hub.png"));
+                        }
+                        finally
+                        {
+                            mainWindow.Close();
+                        }
+                    }
+                    finally
+                    {
+                        clipboardStore.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                    }
+                }
+                finally
+                {
+                    try { Directory.Delete(tempClipboardRoot, recursive: true); } catch { }
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        }
+
+        if (Application.Current is { Dispatcher: { } existingDispatcher })
+        {
+            existingDispatcher.Invoke(ExecuteOnSta);
+        }
+        else
+        {
+            var sta = new Thread(ExecuteOnSta);
+            sta.SetApartmentState(ApartmentState.STA);
+            sta.Start();
+            Assert.True(sta.Join(TimeSpan.FromSeconds(30)), "Timed out rendering documentation screenshots.");
+        }
+
+        if (failure != null)
+        {
+            throw new Exception("Documentation screenshot rendering failed.", failure);
+        }
+    }
+
+    private static void SaveFramedVisualPng(FrameworkElement element, double width, double height, string outputPath)
+    {
+        const double padX = 28.0;
+        const double padY = 18.0;
+        double totalW = width + padX * 2;
+        double totalH = height + padY * 2;
+
+        var surface = new DrawingVisual();
+        using (DrawingContext ctx = surface.RenderOpen())
+        {
+            var bgBrush = new LinearGradientBrush(
+                Color.FromRgb(0x16, 0x1D, 0x2B),
+                Color.FromRgb(0x0B, 0x0F, 0x17),
+                new Point(0, 0),
+                new Point(1, 1));
+            ctx.DrawRoundedRectangle(bgBrush, new Pen(new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)), 1.0), new Rect(0, 0, totalW, totalH), 16, 16);
+            ctx.DrawRectangle(
+                new VisualBrush(element) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top },
+                null,
+                new Rect(padX, padY, width, height));
+        }
+
+        const double dpi = 192.0;
+        var bitmap = new RenderTargetBitmap(
+            (int)Math.Ceiling(totalW * (dpi / 96.0)),
+            (int)Math.Ceiling(totalH * (dpi / 96.0)),
+            dpi,
+            dpi,
+            PixelFormats.Pbgra32);
+        bitmap.Render(surface);
+
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using FileStream stream = File.Create(outputPath);
+        encoder.Save(stream);
     }
 
     private sealed class StubStartupManager(bool initialEnabled) : IStartupManager

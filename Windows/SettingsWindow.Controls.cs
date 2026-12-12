@@ -1478,7 +1478,7 @@ public partial class SettingsWindow
         HideRestartBanner();
     }
 
-    private static readonly string Cpp26DiscussionUrl = "https://github.com/ghoshshovon80-lang/v-mac-notch";
+    private static readonly string Cpp26DiscussionUrl = AppLinks.GitHubRepositoryUrl;
     private bool _isCpp26BannerVisible;
 
     public void ShowCpp26BannerIfNeeded()
@@ -1558,7 +1558,7 @@ public partial class SettingsWindow
         HideCpp26Banner(markSeen: true);
     }
 
-    internal static readonly string DiscordInviteUrl = "https://discord.gg/KW2n6pPSf";
+    internal static readonly string DiscordInviteUrl = AppLinks.DiscordInviteUrl;
     private const string DiscordInviteNoticeKey = "discord-invite-KW2n6pPSf";
     private bool _isDiscordBannerVisible;
 

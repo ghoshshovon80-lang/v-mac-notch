@@ -3408,31 +3408,31 @@
                                                BorderThickness="0.8"
                                                Cursor="Hand"
                                                Click="MainHardwareTelemetryStrip_Click"
-                                               ToolTip="Battery &amp; Thermal Telemetry (Click for System Monitor)">
+                                               ToolTip="Battery, CPU &amp; GPU Telemetry (Click for System Monitor)">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
 
-                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
                                         <Border x:Name="HardwareBatteryDot"
                                                 Width="5"
                                                 Height="5"
                                                 CornerRadius="2.5"
                                                 Background="#FF30D158"
-                                                Margin="0,0,4,0"
+                                                Margin="0,0,3,0"
                                                 VerticalAlignment="Center"/>
                                         <TextBlock x:Name="HardwareBatteryText"
                                                    Text="--%"
-                                                   FontSize="9.5"
+                                                   FontSize="9"
                                                    FontWeight="Bold"
                                                    Foreground="#E6FFFFFF"
                                                    VerticalAlignment="Center"/>
                                     </StackPanel>
 
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,4,0">
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
                                         <Border x:Name="HardwareCpuTempDot"
                                                 Width="5"
                                                 Height="5"
@@ -3441,8 +3441,8 @@
                                                 Margin="0,0,3,0"
                                                 VerticalAlignment="Center"/>
                                         <TextBlock x:Name="HardwareCpuTempText"
-                                                   Text="CPU --°"
-                                                   FontSize="9.5"
+                                                   Text="C --°"
+                                                   FontSize="9"
                                                    FontWeight="SemiBold"
                                                    Foreground="#CCFFFFFF"
                                                    VerticalAlignment="Center"/>
@@ -3457,8 +3457,8 @@
                                                 Margin="0,0,3,0"
                                                 VerticalAlignment="Center"/>
                                         <TextBlock x:Name="HardwareGpuTempText"
-                                                   Text="GPU --°"
-                                                   FontSize="9.5"
+                                                   Text="G --°"
+                                                   FontSize="9"
                                                    FontWeight="SemiBold"
                                                    Foreground="#CCFFFFFF"
                                                    VerticalAlignment="Center"/>

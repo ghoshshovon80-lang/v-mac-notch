@@ -216,5 +216,5 @@ public partial class SettingsWindow
 
     private void AiUsageCodexManage_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenUrl("https://chatgpt.com/codex/settings/usage");
     private void AiUsageClaudeManage_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenUrl("https://claude.ai/settings/usage");
-    private void AiUsageGuide_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink("https://github.com/ghoshshovon80-lang/v-mac-notch");
+    private void AiUsageGuide_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink(AppLinks.GitHubRepositoryUrl);
 }

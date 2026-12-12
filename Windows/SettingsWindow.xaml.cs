@@ -691,6 +691,7 @@ public partial class SettingsWindow : Window
         DonatingTitle.Text = Loc.Get("settings.donating.title");
         DonatingDescription.Text = Loc.Get("settings.donating.description");
         DonatePaypalButton.Content = Loc.Get("settings.donating.paypal");
+        DonatePaypalLinkText.Text = AppLinks.GitHubRepositoryUrl;
         DonatingBankTitle.Text = Loc.Get("settings.donating.bank");
         DonatingBankHint.Text = Loc.Get("settings.donating.bank.hint");
         StarRepoTitle.Text = Loc.Get("settings.donating.star.title");

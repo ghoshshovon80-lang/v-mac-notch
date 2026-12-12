@@ -13,9 +13,7 @@ public static class AppIntegrityService
     private const string LogCategory = "INTEGRITY";
     private const int StreamCopyBufferBytes = 81920;
 
-#pragma warning disable S1075 // Official project repository releases URL
-    public const string OfficialReleasesUrl = "https://github.com/ghoshshovon80-lang/v-mac-notch/releases";
-#pragma warning restore S1075
+    public const string OfficialReleasesUrl = AppLinks.GitHubReleasesUrl;
 
     public static Func<string, string, bool>? IntegrityAlertPrompt { get; set; }
 

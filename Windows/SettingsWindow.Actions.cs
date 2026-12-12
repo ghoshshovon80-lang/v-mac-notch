@@ -166,21 +166,21 @@ public partial class SettingsWindow
         SettingsChanged?.Invoke(this, baseline);
     }
 
-    private void SocialLink_Website_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink("https://github.com/ghoshshovon80-lang/v-mac-notch");
-    private void SocialLink_GitHub_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink("https://github.com/ghoshshovon80-lang/v-mac-notch");
-    private void SocialLink_Facebook_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink("https://www.facebook.com/share/1A2nXjcFwF/");
+    private void SocialLink_Website_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink(AppLinks.GitHubRepositoryUrl);
+    private void SocialLink_GitHub_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink(AppLinks.GitHubRepositoryUrl);
+    private void SocialLink_Facebook_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink(AppLinks.FacebookProfileUrl);
     private void SocialLink_Discord_Click(object sender, RoutedEventArgs e)
     {
         HideDiscordInviteBanner(markSeen: true);
         SafeLauncher.TryOpenExternalLink(DiscordInviteUrl);
     }
-    private void DonatePaypal_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink("https://github.com/ghoshshovon80-lang/v-mac-notch");
-    private void StarRepoButton_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink("https://github.com/ghoshshovon80-lang/v-mac-notch");
-    private void ProjectVertex_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink("https://github.com/ghoshshovon80-lang/v-mac-notch");
-    private void ProjectScrollV_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink("https://github.com/ghoshshovon80-lang/v-mac-notch");
-    private void ReportBug_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink("https://github.com/ghoshshovon80-lang/v-mac-notch");
-    private void RequestFeature_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink("https://github.com/ghoshshovon80-lang/v-mac-notch");
-    private void Discussion_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink("https://github.com/ghoshshovon80-lang/v-mac-notch");
+    private void DonatePaypal_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink(AppLinks.GitHubRepositoryUrl);
+    private void StarRepoButton_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink(AppLinks.GitHubRepositoryUrl);
+    private void ProjectVertex_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink(AppLinks.GitHubRepositoryUrl);
+    private void ProjectScrollV_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink(AppLinks.GitHubRepositoryUrl);
+    private void ReportBug_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink(AppLinks.GitHubRepositoryUrl);
+    private void RequestFeature_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink(AppLinks.GitHubRepositoryUrl);
+    private void Discussion_Click(object sender, RoutedEventArgs e) => SafeLauncher.TryOpenExternalLink(AppLinks.GitHubRepositoryUrl);
 
     private void ClearCache_Click(object sender, RoutedEventArgs e)
 

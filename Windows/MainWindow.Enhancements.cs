@@ -273,29 +273,37 @@ public partial class MainWindow
             batteryFillWidth = 9.8;
         }
 
+        string expandedCpuText;
         string cpuText;
         SolidColorBrush cpuBrush;
         if (stats != null && double.IsFinite(stats.CpuTempCelsius))
         {
-            cpuText = $"CPU {Math.Round(stats.CpuTempCelsius):0}°C";
+            double rounded = Math.Round(stats.CpuTempCelsius);
+            cpuText = $"CPU {rounded:0}°C";
+            expandedCpuText = $"C {rounded:0}°";
             cpuBrush = GetThermalBrush(stats.CpuTempCelsius);
         }
         else
         {
             cpuText = "CPU --°C";
+            expandedCpuText = "C --°";
             cpuBrush = _hardwareMutedBrush;
         }
 
+        string expandedGpuText;
         string gpuText;
         SolidColorBrush gpuBrush;
         if (stats != null && double.IsFinite(stats.GpuTempCelsius))
         {
-            gpuText = $"GPU {Math.Round(stats.GpuTempCelsius):0}°C";
+            double rounded = Math.Round(stats.GpuTempCelsius);
+            gpuText = $"GPU {rounded:0}°C";
+            expandedGpuText = $"G {rounded:0}°";
             gpuBrush = GetThermalBrush(stats.GpuTempCelsius);
         }
         else
         {
             gpuText = "GPU --°C";
+            expandedGpuText = "G --°";
             gpuBrush = _hardwareMutedBrush;
         }
 
@@ -306,12 +314,12 @@ public partial class MainWindow
         }
         if (HardwareCpuTempText != null && HardwareCpuTempDot != null)
         {
-            HardwareCpuTempText.Text = cpuText;
+            HardwareCpuTempText.Text = expandedCpuText;
             HardwareCpuTempDot.Background = cpuBrush;
         }
         if (HardwareGpuTempText != null && HardwareGpuTempDot != null)
         {
-            HardwareGpuTempText.Text = gpuText;
+            HardwareGpuTempText.Text = expandedGpuText;
             HardwareGpuTempDot.Background = gpuBrush;
         }
 

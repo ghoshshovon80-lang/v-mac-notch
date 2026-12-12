@@ -193,12 +193,21 @@ public partial class MainWindow
         {
             FocusLiveActivityPill.Visibility = Visibility.Collapsed;
             FocusLiveActivityPill.Opacity = 0;
+            if (CollapsedHardwarePanel != null)
+            {
+                CollapsedHardwarePanel.Visibility = Visibility.Visible;
+                SyncIdleCollapsedHardwareWidth();
+            }
             return;
         }
 
         FocusLivePhaseText.Text = snap.PhaseBadge;
         FocusLiveCountdownText.Text = snap.FormattedRemaining;
         FocusLiveProgressBar.Width = Math.Clamp(snap.ProgressFraction * 28.0, 0.0, 28.0);
+        if (CollapsedHardwarePanel != null)
+        {
+            CollapsedHardwarePanel.Visibility = Visibility.Collapsed;
+        }
         FocusLiveActivityPill.Visibility = Visibility.Visible;
         FocusLiveActivityPill.Opacity = 1.0;
     }

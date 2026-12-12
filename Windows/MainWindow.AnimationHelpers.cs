@@ -610,7 +610,8 @@ public partial class MainWindow
             ? _settings.DynamicIslandWidth
             : _settings.Width;
 
-        if (!_isMusicCompactMode && CollapsedHardwarePanel != null)
+        if (!_isMusicCompactMode &&
+            CollapsedHardwarePanel is { Visibility: Visibility.Visible })
         {
             CollapsedHardwarePanel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             double requiredWidth = Math.Ceiling(CollapsedHardwarePanel.DesiredSize.Width) + 28.0;

@@ -1,0 +1,398 @@
+using System;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Input;
+using System.Xml.Linq;
+using Microsoft.Extensions.DependencyInjection;
+using VNotch.Controllers;
+using VNotch.Controls;
+using VNotch.Interop;
+using VNotch.Models;
+using VNotch.Modules;
+using VNotch.Services;
+using VNotch.Services.Clipboard;
+using VNotch.ViewModels;
+using VNotch.Tests.Fakes;
+using Xunit;
+
+namespace VNotch.Tests;
+
+public sealed class EnhancementsTests
+{
+    [Fact]
+    public void FocusLiveActivityTracker_CyclesPomodoroAndTracksProgress()
+    {
+        var tracker = new FocusLiveActivityTracker { AutoStartWhiteNoise = true };
+        Assert.False(tracker.IsActive);
+
+        tracker.StartSession(TimeSpan.FromMinutes(25), FocusLivePhase.Focus);
+        tracker.UpdateRemaining(TimeSpan.FromMinutes(12.5));
+        FocusLiveActivitySnapshot mid = tracker.Snapshot();
+        Assert.True(mid.IsActive);
+        Assert.Equal("FOCUS", mid.PhaseBadge);
+        Assert.Equal("12:30", mid.FormattedRemaining);
+        Assert.InRange(mid.ProgressFraction, 0.49, 0.51);
+        Assert.True(mid.AutoWhiteNoiseEnabled);
+
+        for (int i = 0; i < 3; i++)
+        {
+            FocusLivePhase next = tracker.NotifyCompleted(out TimeSpan suggested);
+            Assert.Equal(FocusLivePhase.ShortBreak, next);
+            Assert.Equal(TimeSpan.FromMinutes(FocusLiveActivityTracker.DefaultShortBreakMinutes), suggested);
+            tracker.StartSession(TimeSpan.FromMinutes(25), FocusLivePhase.Focus);
+        }
+
+        FocusLivePhase fourthBreak = tracker.NotifyCompleted(out TimeSpan longBreak);
+        Assert.Equal(FocusLivePhase.LongBreak, fourthBreak);
+        Assert.Equal(TimeSpan.FromMinutes(FocusLiveActivityTracker.DefaultLongBreakMinutes), longBreak);
+        Assert.Equal(4, tracker.CompletedFocusCycles);
+
+        tracker.Reset();
+        Assert.False(tracker.IsActive);
+    }
+
+    [Fact]
+    public void SystemMonitorSessionV3_SamplesTelemetryAndHistoryRing()
+    {
+        using var session = SystemMonitorSessionSafeHandle.Create();
+        VnSystemTelemetryV3 sample = session.Sample();
+        Assert.InRange(sample.CpuPercent, 0.0, 100.0);
+        Assert.InRange(sample.GpuPercent, 0.0, 100.0);
+        Assert.True(double.IsNaN(sample.CpuTempCelsius) || sample.CpuTempCelsius is > 0.0 and < 150.0);
+        Assert.True(double.IsNaN(sample.GpuTempCelsius) || sample.GpuTempCelsius is > 0.0 and < 150.0);
+        Assert.True(sample.RamTotalBytes > 0);
+        Assert.Equal(1u, sample.HistoryLen);
+
+        Span<double> buf = stackalloc double[SystemMonitorSessionSafeHandle.HistoryCapacity];
+        int written = session.ReadHistory(SysmonHistoryMetric.Cpu, buf);
+        Assert.Equal(1, written);
+
+        SysmonDetailsPayloadDto details = session.SampleDetails(includeProcesses: true, topLimit: 5);
+        Assert.NotEmpty(details.Drives);
+        Assert.NotEmpty(details.Processes);
+    }
+
+    [Fact]
+    public void FileShelfArchiveHelper_CompressesFilesIntoValidZip()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"vnotch_zip_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            string fileA = Path.Combine(tempRoot, "alpha.txt");
+            string fileB = Path.Combine(tempRoot, "beta.txt");
+            File.WriteAllText(fileA, "Hello V-Notch archive!");
+            File.WriteAllText(fileB, "Compressed via vnotch_rust.dll");
+            string zipOut = Path.Combine(tempRoot, "bundle.zip");
+
+            FileShelfArchiveResult result = FileShelfArchiveHelper.CompressPathsToZip([fileA, fileB], zipOut);
+            Assert.Equal(zipOut, result.ArchivePath);
+            Assert.Equal(2, result.InputPathCount);
+            Assert.True(File.Exists(zipOut));
+            Assert.True(result.ArchiveFileBytes > 0);
+
+            using ZipArchive archive = ZipFile.OpenRead(zipOut);
+            Assert.Equal(2, archive.Entries.Count);
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void ActionBorder_ClickHandlers_MatchExactMouseButtonEventArgsSignature()
+    {
+        string repoRoot = FindRepoRoot();
+        Assembly appAssembly = typeof(MainWindow).Assembly;
+        XNamespace xamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+        const BindingFlags HandlerFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+        int verifiedHandlers = 0;
+        foreach (string xamlFile in Directory.EnumerateFiles(repoRoot, "*.xaml", SearchOption.AllDirectories))
+        {
+            if (xamlFile.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase) ||
+                xamlFile.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            XDocument doc = XDocument.Load(xamlFile);
+            string? xClass = (string?)doc.Root?.Attribute(xamlNs + "Class");
+            if (string.IsNullOrWhiteSpace(xClass))
+            {
+                continue;
+            }
+
+            Type? codeBehindType = appAssembly.GetType(xClass);
+            Assert.NotNull(codeBehindType);
+
+            foreach (XElement elem in doc.Descendants().Where(static e => e.Name.LocalName == "ActionBorder"))
+            {
+                string? handlerName = (string?)elem.Attribute("Click");
+                if (string.IsNullOrWhiteSpace(handlerName))
+                {
+                    continue;
+                }
+
+                MethodInfo? method = codeBehindType!.GetMethod(handlerName, HandlerFlags);
+                Assert.True(method is not null, $"{xClass}.{handlerName} referenced in {Path.GetFileName(xamlFile)} was not found.");
+                ParameterInfo[] parameters = method!.GetParameters();
+                Assert.Equal(2, parameters.Length);
+                Assert.Equal(typeof(object), parameters[0].ParameterType);
+                Assert.True(
+                    parameters[1].ParameterType == typeof(MouseButtonEventArgs),
+                    $"{xClass}.{handlerName} must accept MouseButtonEventArgs for ActionBorder.Click BAML binding, got {parameters[1].ParameterType.Name}.");
+                verifiedHandlers++;
+            }
+        }
+
+        Assert.True(verifiedHandlers >= 20, $"Expected ActionBorder Click handlers, verified only {verifiedHandlers}.");
+    }
+
+    [Fact]
+    public void TrayMenu_IncludesStartWithWindowsToggle_AndMainWindowAcceptsSettingsAppService()
+    {
+        string repoRoot = FindRepoRoot();
+        XDocument mainXaml = XDocument.Load(Path.Combine(repoRoot, "Windows", "MainWindow.xaml"));
+        XNamespace xamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+        XElement? menuAutoStart = mainXaml.Descendants()
+            .SingleOrDefault(e => (string?)e.Attribute(xamlNs + "Name") == "MenuAutoStart");
+        Assert.NotNull(menuAutoStart);
+        Assert.Equal("True", (string?)menuAutoStart!.Attribute("IsCheckable"));
+        Assert.Equal("ToggleAutoStart_Click", (string?)menuAutoStart.Attribute("Click"));
+
+        XDocument settingsXaml = XDocument.Load(Path.Combine(repoRoot, "Windows", "SettingsWindow.xaml"));
+        XElement? autoStartCheck = settingsXaml.Descendants()
+            .SingleOrDefault(e => (string?)e.Attribute(xamlNs + "Name") == "AutoStartCheck");
+        Assert.NotNull(autoStartCheck);
+        Assert.Equal("AutoStartCheck_Changed", (string?)autoStartCheck!.Attribute("Checked"));
+        Assert.Equal("AutoStartCheck_Changed", (string?)autoStartCheck.Attribute("Unchecked"));
+
+        // Core and Application layers remain completely decoupled from WPF UI.
+        foreach (Assembly coreAsm in new[] { typeof(VNotch.Contracts.INotchModule).Assembly, typeof(VNotch.ApplicationServices.ChatSession).Assembly })
+        {
+            Assert.DoesNotContain(coreAsm.GetReferencedAssemblies(), a =>
+                a.Name is "PresentationFramework" or "PresentationCore" or "WindowsBase" or "V-Notch");
+        }
+    }
+
+    [Fact]
+    public void ControlsAndMainWindow_InstantiateWithoutBamlErrors_AndStartupToggleWorks()
+    {
+        Exception? failure = null;
+
+        void ExecuteOnSta()
+        {
+            try
+            {
+                BackgroundTestWindows.EnsureApplicationResources();
+
+                var settingsService = new FakeSettingsService(new NotchSettings
+                {
+                    EnableSpotlight = false,
+                    AutoCheckUpdates = false,
+                    EnableWeather = false,
+                    AutoStart = true
+                });
+                var startupManager = new StubStartupManager(false);
+                var settingsAppService = new SettingsApplicationService(settingsService, startupManager);
+
+                var detailsPanel = new SystemMonitorDetailsPanel(() => { });
+                Assert.NotNull(detailsPanel);
+                detailsPanel.UpdateTelemetry(
+                    new SystemMonitorInfo
+                    {
+                        CpuPercent = 42.0,
+                        GpuPercent = 31.0,
+                        CpuTempCelsius = 58.2,
+                        GpuTempCelsius = 71.6,
+                        RamUsedBytes = 4UL * 1024 * 1024 * 1024,
+                        RamTotalBytes = 16UL * 1024 * 1024 * 1024,
+                    },
+                    [42.0],
+                    [31.0],
+                    null);
+                Assert.Contains("58°C", detailsPanel.CpuDetailValue.Text);
+                Assert.Contains("72°C", detailsPanel.GpuDiskDetailValue.Text);
+
+                var loupe = new EyedropperLoupeWindow(_ => { });
+                loupe.Close();
+
+                string tempClipboardRoot = Path.Combine(Path.GetTempPath(), $"vnotch_clipboard_test_{Guid.NewGuid():N}");
+                Directory.CreateDirectory(tempClipboardRoot);
+                try
+                {
+                    var services = new ServiceCollection();
+                    ServiceConfigurator.ConfigureServices(services);
+                    services.AddSingleton<ISettingsService>(settingsService);
+                    services.AddSingleton<IStartupManager>(startupManager);
+                    services.AddSingleton<ISettingsApplicationService>(settingsAppService);
+                    services.AddSingleton<IMediaDetectionService>(new FakeMediaDetectionService());
+                    services.AddSingleton<IDispatcherService>(new FakeDispatcherService());
+                    services.AddSingleton<ISpotlightController>(new NoOpSpotlightController());
+                    using ServiceProvider provider = services.BuildServiceProvider();
+
+                    var clipboardStore = new ClipboardHistoryStore(tempClipboardRoot);
+                    try
+                    {
+                        var mainWindow = new MainWindow(
+                            settingsService,
+                            provider.GetRequiredService<IMediaDetectionService>(),
+                            provider.GetRequiredService<ShellViewModel>(),
+                            provider.GetRequiredService<IUpdateService>(),
+                            provider.GetRequiredService<IModuleLifecycleManager>(),
+                            provider.GetRequiredService<BatteryModule>(),
+                            provider.GetRequiredService<CalendarModule>(),
+                            provider.GetRequiredService<BluetoothModule>(),
+                            provider.GetRequiredService<PrivacyIndicatorModule>(),
+                            provider.GetRequiredService<WeatherModule>(),
+                            provider.GetRequiredService<SystemMonitorModule>(),
+                            provider.GetRequiredService<ISpotlightController>(),
+                            provider.GetRequiredService<NotchTransitionCoordinator>(),
+                            clipboardStore,
+                            provider.GetRequiredService<Func<AudioMixerService>>(),
+                            provider.GetRequiredService<Func<IVolumeService>>(),
+                            settingsAppService);
+                        try
+                        {
+                            Assert.Equal("V Mac Notch", mainWindow.Title);
+                            Assert.NotNull(mainWindow.FocusLiveActivityPill);
+                            Assert.NotNull(mainWindow.MainHardwareTelemetryStrip);
+                            Assert.NotNull(mainWindow.QuickClipboardPill);
+                            Assert.NotNull(mainWindow.QuickFileShelfPill);
+                            Assert.NotNull(mainWindow.MediaPlayback);
+                            Assert.NotNull(mainWindow.MenuAutoStart);
+                            Assert.False(mainWindow.MenuAutoStart.IsChecked);
+
+                            mainWindow.UpdateMainHardwareTelemetry(
+                                new SystemMonitorInfo { CpuTempCelsius = 58.2, GpuTempCelsius = 71.6 },
+                                new BatteryInfo { HasBattery = true, Percentage = 84, IsCharging = true });
+                            Assert.Equal("⚡ 84%", mainWindow.HardwareBatteryText.Text);
+                            Assert.Equal("CPU 58°C", mainWindow.HardwareCpuTempText.Text);
+                            Assert.Equal("GPU 72°C", mainWindow.HardwareGpuTempText.Text);
+
+                            mainWindow.UpdateMainHardwareTelemetry(
+                                new SystemMonitorInfo { CpuTempCelsius = double.NaN, GpuTempCelsius = double.NaN },
+                                new BatteryInfo { HasBattery = false });
+                            Assert.Equal("AC", mainWindow.HardwareBatteryText.Text);
+                            Assert.Equal("CPU --°C", mainWindow.HardwareCpuTempText.Text);
+                            Assert.Equal("GPU --°C", mainWindow.HardwareGpuTempText.Text);
+
+                            var toggleTask = (Task)typeof(MainWindow).GetMethod("ToggleAutoStartAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                                .Invoke(mainWindow, null)!;
+                            toggleTask.GetAwaiter().GetResult();
+
+                            Assert.True(startupManager.Enabled);
+                            Assert.True(settingsService.Load().AutoStart);
+                            Assert.True(mainWindow.MenuAutoStart.IsChecked);
+                        }
+                        finally
+                        {
+                            mainWindow.Close();
+                        }
+                    }
+                    finally
+                    {
+                        clipboardStore.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                    }
+                }
+                finally
+                {
+                    try { Directory.Delete(tempClipboardRoot, recursive: true); } catch { }
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        }
+
+        if (Application.Current is { Dispatcher: { } existingDispatcher })
+        {
+            existingDispatcher.Invoke(ExecuteOnSta);
+        }
+        else
+        {
+            var sta = new Thread(ExecuteOnSta);
+            sta.SetApartmentState(ApartmentState.STA);
+            sta.Start();
+            Assert.True(sta.Join(TimeSpan.FromSeconds(30)), "Timed out instantiating WPF views on STA thread.");
+        }
+
+        if (failure != null)
+        {
+            throw new Exception("WPF BAML/startup verification failed.", failure);
+        }
+    }
+
+    [Fact]
+    public void RebrandingAndSocialLinks_AreStrictlyUpdatedAndFreeOfLegacyUrls()
+    {
+        Assert.Equal("https://github.com/ghoshshovon80-lang/v-mac-notch/releases", AppIntegrityService.OfficialReleasesUrl);
+        Assert.StartsWith("V-Mac-Notch/", AppVersion.UserAgent, StringComparison.Ordinal);
+        Assert.Contains("https://github.com/ghoshshovon80-lang/v-mac-notch", AppVersion.UserAgent, StringComparison.Ordinal);
+
+        string repoRoot = FindRepoRoot();
+        string[] legacyTokens = ["w0otdev", "rain.107", "rainaku", "GqdpQNyHd", "v-notch.vercel.app", "PhuocLe678"];
+        string[] checkedFiles =
+        [
+            "Windows/MainWindow.xaml",
+            "Windows/SettingsWindow.xaml",
+            "Windows/SettingsWindow.Actions.cs",
+            "Windows/SettingsWindow.Controls.cs",
+            "Windows/SettingsWindow.AiUsage.cs",
+            "Locales/en.json",
+            "Package.appxmanifest",
+            "V-Notch.csproj",
+        ];
+
+        foreach (string rel in checkedFiles)
+        {
+            string content = File.ReadAllText(Path.Combine(repoRoot, rel));
+            foreach (string legacy in legacyTokens)
+            {
+                Assert.DoesNotContain(legacy, content, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        string actions = File.ReadAllText(Path.Combine(repoRoot, "Windows/SettingsWindow.Actions.cs"));
+        string controls = File.ReadAllText(Path.Combine(repoRoot, "Windows/SettingsWindow.Controls.cs"));
+        Assert.Contains("https://github.com/ghoshshovon80-lang/v-mac-notch", actions, StringComparison.Ordinal);
+        Assert.Contains("https://discord.gg/KW2n6pPSf", controls, StringComparison.Ordinal);
+        Assert.Contains("DiscordInviteUrl", actions, StringComparison.Ordinal);
+        Assert.Contains("https://www.facebook.com/share/1A2nXjcFwF/", actions, StringComparison.Ordinal);
+    }
+
+    private sealed class StubStartupManager(bool initialEnabled) : IStartupManager
+    {
+        public bool Enabled { get; private set; } = initialEnabled;
+        public bool IsAutoStartEnabled() => Enabled;
+        public void SetAutoStart(bool enable) => Enabled = enable;
+    }
+
+    private sealed class NoOpSpotlightController : ISpotlightController
+    {
+        public bool IsHotkeyRegistered => false;
+        public void Initialize(Window host, NotchSettings settings) { }
+        public void ApplySettings(NotchSettings settings) { }
+        public Task ShutdownAsync() => Task.CompletedTask;
+        public void Dispose() { }
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "V-Notch.sln")))
+        {
+            dir = dir.Parent;
+        }
+        return dir?.FullName ?? throw new DirectoryNotFoundException("Could not locate V-Notch.sln.");
+    }
+}

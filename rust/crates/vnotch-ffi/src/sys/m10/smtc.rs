@@ -1,0 +1,698 @@
+//! Event-driven WinRT SMTC (`GlobalSystemMediaTransportControls`) adapter.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use tokio::sync::Notify;
+use vnotch_core::media::progress::{MediaTransportLogic, RewindDecisionInput};
+
+/// Bitmask flags signalled by WinRT `TypedEventHandler` callbacks without spin-polling.
+pub const DIRTY_SESSIONS: u32 = 1 << 0;
+/// Active/current OS session changed.
+pub const DIRTY_CURRENT: u32 = 1 << 1;
+/// Track metadata properties changed.
+pub const DIRTY_MEDIA_PROPS: u32 = 1 << 2;
+/// Playback state or playback rate changed.
+pub const DIRTY_PLAYBACK: u32 = 1 << 3;
+/// Timeline bounds or position changed.
+pub const DIRTY_TIMELINE: u32 = 1 << 4;
+
+/// Windows FILETIME epoch (`1601-01-01`) offset to `.NET` `DateTime` epoch (`0001-01-01`) in ticks.
+pub const FILETIME_TO_DOTNET_TICKS: i64 = 504_911_232_000_000_000;
+
+/// Coalesced atomic dirty-bit + `Notify` wakeup shared between WinRT COM callbacks and Tokio.
+#[derive(Debug, Default)]
+pub struct SmtcDirtyFlags {
+    bits: AtomicU32,
+    notify: Notify,
+}
+
+impl SmtcDirtyFlags {
+    /// Creates an empty dirty-flag notifier.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets `mask` bits atomically and wakes the consumer task if previously clean or newly marked.
+    pub fn mark(&self, mask: u32) {
+        self.bits.fetch_or(mask, Ordering::Release);
+        self.notify.notify_one();
+    }
+
+    /// Atomically reads and clears all pending dirty bits.
+    #[must_use]
+    pub fn take_all(&self) -> u32 {
+        self.bits.swap(0, Ordering::AcqRel)
+    }
+
+    /// Suspends until a WinRT callback marks any dirty bit.
+    pub async fn notified(&self) {
+        self.notify.notified().await;
+    }
+}
+
+/// Normalized snapshot of one OS SMTC session.
+#[derive(Debug, Clone, Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "Mirrors independent SMTC playback, focus, seek, and thumbnail flags"
+)]
+pub struct SmtcRawSession {
+    /// Windows AUMID or process identifier.
+    pub source_app_id: String,
+    /// Stable per-session key (`source_app_id|idx`).
+    pub session_key: String,
+    /// Track title.
+    pub title: String,
+    /// Artist string.
+    pub artist: String,
+    /// Album title.
+    pub album: String,
+    /// True when playback status is `Playing` (`4`).
+    pub is_playing: bool,
+    /// True when this session matches `GetCurrentSession()`.
+    pub is_os_current: bool,
+    /// Position in `.NET` ticks (`pos - start`).
+    pub position_ticks: i64,
+    /// Duration in `.NET` ticks (`end - start`).
+    pub duration_ticks: i64,
+    /// Timeline `StartTime` in `.NET` ticks (`0` for VOD, `> 0` for live sliding windows).
+    pub seek_start_ticks: i64,
+    /// Playback speed multiplier (`1.0` default).
+    pub playback_rate: f64,
+    /// Whether seek control is enabled.
+    pub is_seek_enabled: bool,
+    /// True when the OS SMTC session advertises album artwork/thumbnail.
+    pub has_thumbnail: bool,
+    /// Timeline `LastUpdatedTime` converted to `.NET` UTC ticks.
+    pub last_updated_utc_ticks: i64,
+}
+
+/// Transport control action discriminant matching `vn_media_engine_transport`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum TransportAction {
+    /// Toggle play / pause (`0`).
+    TogglePlayPause = 0,
+    /// Skip to next track (`1`).
+    Next = 1,
+    /// Skip to previous track (`2`).
+    Previous = 2,
+    /// Seek to `position_ticks` (`3`).
+    Seek = 3,
+}
+
+impl TransportAction {
+    /// Parses a raw ABI `i32` transport action code.
+    #[must_use]
+    pub const fn from_raw(raw: i32) -> Option<Self> {
+        match raw {
+            0 => Some(Self::TogglePlayPause),
+            1 => Some(Self::Next),
+            2 => Some(Self::Previous),
+            3 => Some(Self::Seek),
+            _ => None,
+        }
+    }
+}
+
+/// Session lookup hint resolved from the active snapshot.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SessionHint<'a> {
+    /// Exact `source_app_id|0x...` session identity key when available.
+    pub session_key: Option<&'a str>,
+    /// Fallback source application AUMID.
+    pub app_id: Option<&'a str>,
+}
+
+/// Result of dispatching an SMTC transport command on the WinRT worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportOutcome {
+    /// Command completed directly or via media-key fallback.
+    Handled(bool),
+    /// Seeked to timeline start/end edge and requires updating progress snapshot to `position_ticks`.
+    SeekedToTimelineEdge {
+        /// New relative playback position in `.NET` ticks.
+        position_ticks: i64,
+        /// True when seeking to timeline end (`Next`), false when rewinding to start (`Previous`).
+        to_end: bool,
+    },
+    /// Previous-track fallback requires navigating back in the tracked browser tab via STA UIA.
+    BrowserNavigateBack,
+}
+
+/// Virtual key code for `VK_MEDIA_NEXT_TRACK`.
+#[cfg(all(windows, not(miri)))]
+const VK_MEDIA_NEXT_TRACK: u8 = 0xB0;
+/// Virtual key code for `VK_MEDIA_PREV_TRACK`.
+#[cfg(all(windows, not(miri)))]
+const VK_MEDIA_PREV_TRACK: u8 = 0xB1;
+/// Virtual key code for `VK_MEDIA_PLAY_PAUSE`.
+#[cfg(all(windows, not(miri)))]
+const VK_MEDIA_PLAY_PAUSE: u8 = 0xB3;
+/// `.NET` ticks per second (`10_000_000`).
+const TICKS_PER_SECOND: f64 = 10_000_000.0;
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct RewindTracker {
+    last_at: Option<std::time::Instant>,
+    last_session: String,
+}
+
+impl RewindTracker {
+    pub(crate) fn reset(&mut self) {
+        self.last_at = None;
+        self.last_session.clear();
+    }
+
+    pub(crate) fn should_rewind(
+        &self,
+        session_id: &str,
+        (has_timeline, pos_ticks, start_ticks, end_ticks): (bool, i64, i64, i64),
+        now: std::time::Instant,
+    ) -> bool {
+        let elapsed = self.last_at.map_or(f64::INFINITY, |prev| {
+            now.saturating_duration_since(prev).as_secs_f64()
+        });
+        let same_session =
+            !session_id.is_empty() && session_id.eq_ignore_ascii_case(&self.last_session);
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "Timeline seconds fit within 53-bit f64 mantissa for >28 years of 100ns ticks"
+        )]
+        let input = RewindDecisionInput {
+            position_seconds: pos_ticks as f64 / TICKS_PER_SECOND,
+            start_seconds: start_ticks as f64 / TICKS_PER_SECOND,
+            end_seconds: end_ticks as f64 / TICKS_PER_SECOND,
+            has_timeline,
+            elapsed_since_rewind_seconds: elapsed,
+            same_session,
+        };
+        MediaTransportLogic::should_rewind_with_bounds(input)
+    }
+
+    pub(crate) fn record(&mut self, session_id: &str, now: std::time::Instant) {
+        self.last_at = Some(now);
+        session_id.clone_into(&mut self.last_session);
+    }
+}
+
+fn compute_seek_target(position_ticks: i64, start_ticks: i64, end_ticks: i64) -> i64 {
+    let dur = end_ticks.saturating_sub(start_ticks).max(0);
+    let clamped = MediaTransportLogic::clamp_seek_target(position_ticks.max(0), dur);
+    start_ticks.max(0).saturating_add(clamped)
+}
+
+#[cfg(all(windows, not(miri)))]
+mod winrt_impl {
+    use super::{
+        DIRTY_CURRENT, DIRTY_MEDIA_PROPS, DIRTY_PLAYBACK, DIRTY_SESSIONS, DIRTY_TIMELINE,
+        FILETIME_TO_DOTNET_TICKS, RewindTracker, SessionHint, SmtcDirtyFlags, SmtcRawSession,
+        TransportAction, TransportOutcome, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE,
+        VK_MEDIA_PREV_TRACK, compute_seek_target,
+    };
+    use crate::sys::m04::win32_misc::send_extended_key_tap;
+    use std::collections::{HashMap, HashSet};
+    use std::sync::Arc;
+    use vnotch_core::VnCoreError;
+    use vnotch_core::media::platform::is_browser_app;
+    use windows::Foundation::TypedEventHandler;
+    use windows::Media::Control::{
+        GlobalSystemMediaTransportControlsSession as SmtcSession,
+        GlobalSystemMediaTransportControlsSessionManager as SmtcManager,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus,
+    };
+    use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
+    use windows::core::Interface;
+
+    struct BoundSession {
+        session: SmtcSession,
+        media_tok: Option<i64>,
+        playback_tok: Option<i64>,
+        timeline_tok: Option<i64>,
+    }
+
+    impl BoundSession {
+        fn revoke(self) {
+            if let Some(tok) = self.media_tok {
+                let _ = self.session.RemoveMediaPropertiesChanged(tok);
+            }
+            if let Some(tok) = self.playback_tok {
+                let _ = self.session.RemovePlaybackInfoChanged(tok);
+            }
+            if let Some(tok) = self.timeline_tok {
+                let _ = self.session.RemoveTimelinePropertiesChanged(tok);
+            }
+        }
+    }
+
+    /// Live WinRT SMTC session manager handle.
+    pub struct WinRtSmtcAdapter {
+        manager: SmtcManager,
+        dirty: Arc<SmtcDirtyFlags>,
+        sessions_tok: i64,
+        current_tok: i64,
+        bound: HashMap<usize, BoundSession>,
+        rewind: RewindTracker,
+    }
+
+    impl WinRtSmtcAdapter {
+        /// Initializes WinRT MTA on the calling worker thread (tolerating already-initialized COM)
+        /// and awaits `GlobalSystemMediaTransportControlsSessionManager::RequestAsync()`.
+        ///
+        /// # Errors
+        /// Returns [`VnCoreError::Failure`] if SMTC manager acquisition or handler binding fails.
+        pub async fn connect(dirty: Arc<SmtcDirtyFlags>) -> Result<Self, VnCoreError> {
+            // SAFETY: Initializing MTA on this Tokio worker thread is idempotent; RPC_E_CHANGED_MODE
+            // is harmless because WinRT agile proxies marshal safely across apartments.
+            let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+            let manager = SmtcManager::RequestAsync()
+                .map_err(|e| VnCoreError::Failure(format!("SMTC RequestAsync failed: {e}")))?
+                .await
+                .map_err(|e| {
+                    VnCoreError::Failure(format!("SMTC RequestAsync await failed: {e}"))
+                })?;
+
+            let d1 = Arc::clone(&dirty);
+            let sessions_tok = manager
+                .SessionsChanged(&TypedEventHandler::new(move |_, _| {
+                    d1.mark(DIRTY_SESSIONS);
+                    Ok(())
+                }))
+                .map_err(|e| VnCoreError::Failure(format!("SMTC SessionsChanged failed: {e}")))?;
+
+            let d2 = Arc::clone(&dirty);
+            let current_tok = manager
+                .CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
+                    d2.mark(DIRTY_CURRENT);
+                    Ok(())
+                }))
+                .map_err(|e| {
+                    VnCoreError::Failure(format!("SMTC CurrentSessionChanged failed: {e}"))
+                })?;
+
+            Ok(Self {
+                manager,
+                dirty,
+                sessions_tok,
+                current_tok,
+                bound: HashMap::new(),
+                rewind: RewindTracker::default(),
+            })
+        }
+
+        /// Reads all active SMTC sessions asynchronously, binding new sessions once and revoking stale hooks.
+        ///
+        /// # Errors
+        /// Returns [`VnCoreError::Failure`] if WinRT enumeration fails.
+        pub async fn collect_sessions(&mut self) -> Result<Vec<SmtcRawSession>, VnCoreError> {
+            let current_aumid = self
+                .manager
+                .GetCurrentSession()
+                .ok()
+                .and_then(|s| s.SourceAppUserModelId().ok())
+                .map(|h| h.to_string_lossy());
+            let list = self
+                .manager
+                .GetSessions()
+                .map_err(|e| VnCoreError::Failure(format!("SMTC GetSessions failed: {e}")))?;
+            let count = list.Size().unwrap_or(0);
+            let mut active_ids = HashSet::with_capacity(usize::try_from(count).unwrap_or(0));
+            let mut out = Vec::with_capacity(usize::try_from(count).unwrap_or(0));
+            for idx in 0..count {
+                let Ok(session) = list.GetAt(idx) else {
+                    continue;
+                };
+                let identity = session.as_raw() as usize;
+                active_ids.insert(identity);
+                self.bind_session_once(identity, &session);
+                if let Ok(Some(raw)) = tokio::time::timeout(
+                    std::time::Duration::from_millis(500),
+                    read_single_session(&session, identity, current_aumid.as_deref()),
+                )
+                .await
+                {
+                    out.push(raw);
+                }
+            }
+            self.unbind_stale_sessions(&active_ids);
+            Ok(out)
+        }
+
+        /// Dispatches a transport command to the matching or current SMTC session with smart fallbacks.
+        pub async fn dispatch_transport(
+            &mut self,
+            hint: SessionHint<'_>,
+            action: TransportAction,
+            position_ticks: i64,
+        ) -> TransportOutcome {
+            let target = self.pick_session(hint);
+            match action {
+                TransportAction::TogglePlayPause => Self::dispatch_toggle(target.as_ref()).await,
+                TransportAction::Next => self.dispatch_next(target.as_ref()).await,
+                TransportAction::Previous => self.dispatch_previous(target.as_ref()).await,
+                TransportAction::Seek => Self::dispatch_seek(target.as_ref(), position_ticks).await,
+            }
+        }
+
+        async fn dispatch_toggle(target: Option<&SmtcSession>) -> TransportOutcome {
+            if let Some(sess) = target
+                && let Ok(op) = sess.TryTogglePlayPauseAsync()
+                && op.await.is_ok_and(|ok| ok)
+            {
+                return TransportOutcome::Handled(true);
+            }
+            send_extended_key_tap(VK_MEDIA_PLAY_PAUSE);
+            TransportOutcome::Handled(true)
+        }
+
+        async fn dispatch_next(&mut self, target: Option<&SmtcSession>) -> TransportOutcome {
+            self.rewind.reset();
+            if let Some(sess) = target {
+                if is_skip_enabled(sess, true)
+                    && let Ok(op) = sess.TrySkipNextAsync()
+                    && op.await.is_ok_and(|ok| ok)
+                {
+                    return TransportOutcome::Handled(true);
+                }
+                if let Some(pos_ticks) = try_seek_timeline_edge(sess, true).await {
+                    return TransportOutcome::SeekedToTimelineEdge {
+                        position_ticks: pos_ticks,
+                        to_end: true,
+                    };
+                }
+            }
+            send_extended_key_tap(VK_MEDIA_NEXT_TRACK);
+            TransportOutcome::Handled(true)
+        }
+
+        async fn dispatch_previous(&mut self, target: Option<&SmtcSession>) -> TransportOutcome {
+            if let Some(sess) = target {
+                let aumid = sess
+                    .SourceAppUserModelId()
+                    .map_or_default(|s| s.to_string_lossy());
+                let raw_tl = read_raw_timeline(sess);
+                let now = std::time::Instant::now();
+                if self.rewind.should_rewind(&aumid, raw_tl, now) {
+                    self.rewind.record(&aumid, now);
+                    if try_change_position(sess, raw_tl.2.max(0)).await
+                        || try_seek_timeline_edge(sess, false).await.is_some()
+                    {
+                        return TransportOutcome::SeekedToTimelineEdge {
+                            position_ticks: 0,
+                            to_end: false,
+                        };
+                    }
+                }
+                self.rewind.reset();
+                if is_skip_enabled(sess, false)
+                    && let Ok(op) = sess.TrySkipPreviousAsync()
+                    && op.await.is_ok_and(|ok| ok)
+                {
+                    return TransportOutcome::Handled(true);
+                }
+                if is_browser_app(&aumid) {
+                    return TransportOutcome::BrowserNavigateBack;
+                }
+            }
+            send_extended_key_tap(VK_MEDIA_PREV_TRACK);
+            TransportOutcome::Handled(true)
+        }
+
+        async fn dispatch_seek(
+            target: Option<&SmtcSession>,
+            position_ticks: i64,
+        ) -> TransportOutcome {
+            let Some(sess) = target else {
+                return TransportOutcome::Handled(false);
+            };
+            let (_, _, start, end) = read_raw_timeline(sess);
+            let clamped = compute_seek_target(position_ticks, start, end);
+            TransportOutcome::Handled(try_change_position(sess, clamped).await)
+        }
+
+        fn pick_session(&self, hint: SessionHint<'_>) -> Option<SmtcSession> {
+            let key = hint.session_key.filter(|s| !s.is_empty());
+            let app = hint.app_id.filter(|s| !s.is_empty());
+            if (key.is_some() || app.is_some())
+                && let Ok(list) = self.manager.GetSessions()
+            {
+                let mut app_match = None;
+                for idx in 0..list.Size().unwrap_or(0) {
+                    let Ok(sess) = list.GetAt(idx) else {
+                        continue;
+                    };
+                    let Ok(id) = sess.SourceAppUserModelId() else {
+                        continue;
+                    };
+                    let aumid = id.to_string_lossy();
+                    if key.is_some_and(|k| format!("{aumid}|{:#x}", sess.as_raw() as usize) == k) {
+                        return Some(sess);
+                    }
+                    if app_match.is_none() && app.is_some_and(|p| aumid.eq_ignore_ascii_case(p)) {
+                        app_match = Some(sess);
+                    }
+                }
+                if app_match.is_some() {
+                    return app_match;
+                }
+            }
+            self.manager.GetCurrentSession().ok()
+        }
+
+        fn bind_session_once(&mut self, identity: usize, session: &SmtcSession) {
+            if self.bound.contains_key(&identity) {
+                return;
+            }
+            let d1 = Arc::clone(&self.dirty);
+            let media_tok = session
+                .MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
+                    d1.mark(DIRTY_MEDIA_PROPS);
+                    Ok(())
+                }))
+                .ok();
+            let d2 = Arc::clone(&self.dirty);
+            let playback_tok = session
+                .PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
+                    d2.mark(DIRTY_PLAYBACK);
+                    Ok(())
+                }))
+                .ok();
+            let d3 = Arc::clone(&self.dirty);
+            let timeline_tok = session
+                .TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
+                    d3.mark(DIRTY_TIMELINE);
+                    Ok(())
+                }))
+                .ok();
+            self.bound.insert(
+                identity,
+                BoundSession {
+                    session: session.clone(),
+                    media_tok,
+                    playback_tok,
+                    timeline_tok,
+                },
+            );
+        }
+
+        fn unbind_stale_sessions(&mut self, active_ids: &HashSet<usize>) {
+            let stale: Vec<usize> = self
+                .bound
+                .keys()
+                .copied()
+                .filter(|id| !active_ids.contains(id))
+                .collect();
+            for id in stale {
+                if let Some(bound) = self.bound.remove(&id) {
+                    bound.revoke();
+                }
+            }
+        }
+    }
+
+    impl Drop for WinRtSmtcAdapter {
+        fn drop(&mut self) {
+            for (_, bound) in self.bound.drain() {
+                bound.revoke();
+            }
+            let _ = self.manager.RemoveSessionsChanged(self.sessions_tok);
+            let _ = self.manager.RemoveCurrentSessionChanged(self.current_tok);
+        }
+    }
+
+    async fn read_single_session(
+        session: &SmtcSession,
+        identity: usize,
+        current_aumid: Option<&str>,
+    ) -> Option<SmtcRawSession> {
+        let source_app_id = session.SourceAppUserModelId().ok()?.to_string_lossy();
+        let is_os_current = current_aumid.is_some_and(|cur| cur == source_app_id);
+        let (is_playing, playback_rate, is_seek_enabled) = read_playback_info(session);
+        let (position_ticks, duration_ticks, seek_start_ticks, last_updated_utc_ticks) =
+            read_timeline_fields(session);
+        let (title, artist, album, has_thumbnail) = read_media_properties(session).await;
+
+        Some(SmtcRawSession {
+            session_key: format!("{source_app_id}|{identity:#x}"),
+            source_app_id,
+            title,
+            artist,
+            album,
+            is_playing,
+            is_os_current,
+            position_ticks,
+            duration_ticks,
+            seek_start_ticks,
+            playback_rate,
+            is_seek_enabled,
+            has_thumbnail,
+            last_updated_utc_ticks,
+        })
+    }
+
+    fn is_skip_enabled(session: &SmtcSession, next: bool) -> bool {
+        let Ok(playback) = session.GetPlaybackInfo() else {
+            return false;
+        };
+        let Ok(controls) = playback.Controls() else {
+            return false;
+        };
+        let res = if next {
+            controls.IsNextEnabled()
+        } else {
+            controls.IsPreviousEnabled()
+        };
+        res.unwrap_or(false)
+    }
+
+    fn read_raw_timeline(session: &SmtcSession) -> (bool, i64, i64, i64) {
+        let Ok(tl) = session.GetTimelineProperties() else {
+            return (false, 0, 0, 0);
+        };
+        let pos = tl.Position().map_or(0, |t| t.Duration);
+        let start = tl.StartTime().map_or(0, |t| t.Duration);
+        let end = tl.EndTime().map_or(0, |t| t.Duration);
+        (true, pos, start, end)
+    }
+
+    async fn try_change_position(session: &SmtcSession, target_ticks: i64) -> bool {
+        let Ok(op) = session.TryChangePlaybackPositionAsync(target_ticks.max(0)) else {
+            return false;
+        };
+        op.await.unwrap_or(false)
+    }
+
+    async fn try_seek_timeline_edge(session: &SmtcSession, to_end: bool) -> Option<i64> {
+        let (has_tl, _, start, end) = read_raw_timeline(session);
+        if !has_tl {
+            return None;
+        }
+        if to_end {
+            if end <= 0 || !try_change_position(session, end).await {
+                return None;
+            }
+            Some((end - start).max(0))
+        } else if try_change_position(session, start.max(0)).await {
+            Some(0)
+        } else {
+            None
+        }
+    }
+
+    fn read_playback_info(session: &SmtcSession) -> (bool, f64, bool) {
+        let playback = session.GetPlaybackInfo().ok();
+        let is_playing = playback
+            .as_ref()
+            .and_then(|p| p.PlaybackStatus().ok())
+            .is_some_and(|st| st == PlaybackStatus::Playing);
+        let rate = playback
+            .as_ref()
+            .and_then(|p| p.PlaybackRate().ok())
+            .and_then(|r| r.Value().ok())
+            .unwrap_or(1.0);
+        let seek_ok = playback
+            .as_ref()
+            .and_then(|p| p.Controls().ok())
+            .and_then(|c| c.IsPlaybackPositionEnabled().ok())
+            .unwrap_or(false);
+        (is_playing, rate, seek_ok)
+    }
+
+    fn read_timeline_fields(session: &SmtcSession) -> (i64, i64, i64, i64) {
+        let Ok(tl) = session.GetTimelineProperties() else {
+            return (0, 0, 0, 0);
+        };
+        let pos = tl.Position().map_or(0, |t| t.Duration);
+        let start = tl.StartTime().map_or(0, |t| t.Duration);
+        let end = tl.EndTime().map_or(0, |t| t.Duration);
+        let min_seek = tl.MinSeekTime().map_or(0, |t| t.Duration);
+        let max_seek = tl.MaxSeekTime().map_or(0, |t| t.Duration);
+        let duration = if end > start {
+            end - start
+        } else {
+            max_seek.max(0)
+        };
+        let seek_window_start = (min_seek - start).max(0);
+        let updated = tl.LastUpdatedTime().map_or(0, |dt| {
+            dt.UniversalTime.saturating_add(FILETIME_TO_DOTNET_TICKS)
+        });
+        ((pos - start).max(0), duration, seek_window_start, updated)
+    }
+
+    async fn read_media_properties(session: &SmtcSession) -> (String, String, String, bool) {
+        let Ok(op) = session.TryGetMediaPropertiesAsync() else {
+            return (String::new(), String::new(), String::new(), false);
+        };
+        let Ok(props) = op.await else {
+            return (String::new(), String::new(), String::new(), false);
+        };
+        (
+            props.Title().map_or_default(|s| s.to_string_lossy()),
+            props.Artist().map_or_default(|s| s.to_string_lossy()),
+            props.AlbumTitle().map_or_default(|s| s.to_string_lossy()),
+            props.Thumbnail().is_ok(),
+        )
+    }
+}
+
+#[cfg(all(windows, not(miri)))]
+pub use winrt_impl::WinRtSmtcAdapter;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dirty_flags_coalesce_and_clear_atomically() {
+        let flags = SmtcDirtyFlags::new();
+        flags.mark(DIRTY_MEDIA_PROPS);
+        flags.mark(DIRTY_TIMELINE);
+        assert_eq!(flags.take_all(), DIRTY_MEDIA_PROPS | DIRTY_TIMELINE);
+        assert_eq!(flags.take_all(), 0);
+    }
+
+    #[test]
+    fn rewind_tracker_rewinds_once_and_skips_consecutive_clicks() {
+        let mut tracker = RewindTracker::default();
+        let t0 = std::time::Instant::now();
+        let tl = (true, 100 * 10_000_000, 0, 200 * 10_000_000);
+        assert!(tracker.should_rewind("msedge.exe", tl, t0));
+        tracker.record("msedge.exe", t0);
+
+        let t1 = t0 + std::time::Duration::from_millis(500);
+        assert!(!tracker.should_rewind("msedge.exe", tl, t1));
+        assert!(tracker.should_rewind("Spotify.exe", tl, t1));
+
+        tracker.reset();
+        assert!(tracker.should_rewind("msedge.exe", tl, t1));
+    }
+
+    #[test]
+    fn seek_target_clamps_and_offsets_non_zero_start() {
+        assert_eq!(compute_seek_target(-500, 0, 1000), 0);
+        assert_eq!(compute_seek_target(1500, 0, 1000), 1000);
+        assert_eq!(compute_seek_target(250, 10_000, 11_000), 10_250);
+        assert_eq!(compute_seek_target(2_500, 10_000, 11_000), 11_000);
+    }
+}

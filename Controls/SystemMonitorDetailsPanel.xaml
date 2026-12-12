@@ -1,0 +1,99 @@
+<UserControl x:Class="VNotch.Controls.SystemMonitorDetailsPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ctrl="clr-namespace:VNotch.Controls"
+             Width="430">
+    <Border Background="#F20B0B0E"
+            BorderBrush="#24FFFFFF"
+            BorderThickness="1"
+            CornerRadius="16"
+            Padding="14,12">
+        <StackPanel Orientation="Vertical">
+            <Grid Margin="0,0,0,10">
+                <TextBlock Text="SYSTEM TELEMETRY"
+                           FontSize="10"
+                           FontWeight="Bold"
+                           Foreground="#88FFFFFF"
+                           VerticalAlignment="Center"/>
+                <TextBlock x:Name="PowerSummaryText"
+                           Text="AC"
+                           FontSize="10"
+                           FontWeight="SemiBold"
+                           Foreground="#B3FFFFFF"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Center"/>
+            </Grid>
+
+            <!-- Sparkline tiles -->
+            <UniformGrid Columns="2" Margin="0,0,0,10">
+                <Border Background="#0DFFFFFF" CornerRadius="10" Padding="9,7" Margin="0,0,5,0">
+                    <StackPanel>
+                        <Grid>
+                            <TextBlock Text="CPU" FontSize="9.5" FontWeight="Bold" Foreground="#88FFFFFF"/>
+                            <TextBlock x:Name="CpuDetailValue" Text="0%" FontSize="11" FontWeight="Bold" Foreground="#FFFFFF" HorizontalAlignment="Right"/>
+                        </Grid>
+                        <Path x:Name="CpuSparklinePath" Height="22" Margin="0,4,0,0" Stroke="#4CD964" StrokeThickness="1.5" Stretch="None"/>
+                    </StackPanel>
+                </Border>
+                <Border Background="#0DFFFFFF" CornerRadius="10" Padding="9,7" Margin="5,0,0,0">
+                    <StackPanel>
+                        <Grid>
+                            <TextBlock Text="GPU / DISK" FontSize="9.5" FontWeight="Bold" Foreground="#88FFFFFF"/>
+                            <TextBlock x:Name="GpuDiskDetailValue" Text="0%" FontSize="11" FontWeight="Bold" Foreground="#FFFFFF" HorizontalAlignment="Right"/>
+                        </Grid>
+                        <Path x:Name="GpuSparklinePath" Height="22" Margin="0,4,0,0" Stroke="#0A84FF" StrokeThickness="1.5" Stretch="None"/>
+                    </StackPanel>
+                </Border>
+            </UniformGrid>
+
+            <!-- Drive Capacity Pills -->
+            <TextBlock Text="DRIVES" FontSize="9.5" FontWeight="Bold" Foreground="#77FFFFFF" Margin="0,0,0,5"/>
+            <ItemsControl x:Name="DrivesList" Margin="0,0,0,10">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel Orientation="Horizontal"/>
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Background="#12FFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="0.8" CornerRadius="8" Padding="8,4" Margin="0,0,6,6">
+                            <StackPanel>
+                                <TextBlock Text="{Binding Header}" FontSize="10" FontWeight="Bold" Foreground="#EBFFFFFF"/>
+                                <TextBlock Text="{Binding SubLabel}" FontSize="9" Foreground="#88FFFFFF"/>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- Top Resource Consumers -->
+            <TextBlock Text="TOP CONSUMERS" FontSize="9.5" FontWeight="Bold" Foreground="#77FFFFFF" Margin="0,0,0,5"/>
+            <ItemsControl x:Name="ProcessesList">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Margin="0,2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="52"/>
+                                <ColumnDefinition Width="58"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="11" Foreground="#EBFFFFFF" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1" Text="{Binding CpuText}" FontSize="10.5" FontWeight="SemiBold" Foreground="#88FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="4,0"/>
+                            <TextBlock Grid.Column="2" Text="{Binding RamText}" FontSize="10.5" Foreground="#88FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="4,0"/>
+                            <ctrl:ActionBorder Grid.Column="3" Width="20" Height="20" Margin="4,0,0,0" CornerRadius="5" Background="#14FFFFFF" Cursor="Hand"
+                                               Tag="{Binding}" Click="RevealProcess_Click" ToolTip="Reveal in Explorer">
+                                <TextBlock Text="↗" FontSize="10" Foreground="#CCFFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </ctrl:ActionBorder>
+                            <ctrl:ActionBorder Grid.Column="4" Width="20" Height="20" Margin="4,0,0,0" CornerRadius="5" Background="#22FF453A" Cursor="Hand"
+                                               Tag="{Binding}" Click="EndProcess_Click" ToolTip="End Task">
+                                <TextBlock Text="✕" FontSize="9" Foreground="#FFFF6961" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </ctrl:ActionBorder>
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+    </Border>
+</UserControl>

@@ -1,0 +1,70 @@
+<Window x:Class="VNotch.Controls.EyedropperLoupeWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="#01000000"
+        ShowInTaskbar="False"
+        Topmost="True"
+        ResizeMode="NoResize"
+        Cursor="Cross">
+    <Canvas x:Name="RootCanvas" Background="#01000000">
+        <Border x:Name="LoupeCard"
+                Width="136"
+                Height="164"
+                CornerRadius="18"
+                Background="#EE0A0A0D"
+                BorderBrush="#40FFFFFF"
+                BorderThickness="1.2"
+                Padding="8"
+                IsHitTestVisible="False"
+                Visibility="Collapsed">
+            <Border.Effect>
+                <DropShadowEffect Color="Black" BlurRadius="16" ShadowDepth="4" Opacity="0.7" RenderingBias="Performance"/>
+            </Border.Effect>
+            <StackPanel Orientation="Vertical" HorizontalAlignment="Center">
+                <Grid Width="110" Height="110">
+                    <Ellipse Stroke="#33FFFFFF" StrokeThickness="1">
+                        <Ellipse.Fill>
+                            <ImageBrush x:Name="LoupeImageBrush"
+                                        Stretch="Fill"
+                                        RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                        </Ellipse.Fill>
+                    </Ellipse>
+                    <Border Width="11" Height="11"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            BorderBrush="#FFFFFFFF"
+                            BorderThickness="1.5"
+                            Background="Transparent"/>
+                    <Border Width="13" Height="13"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            BorderBrush="#AA000000"
+                            BorderThickness="0.8"
+                            Background="Transparent"/>
+                </Grid>
+                <StackPanel Orientation="Horizontal"
+                            HorizontalAlignment="Center"
+                            Margin="0,8,0,0">
+                    <Border x:Name="ColorSwatch"
+                            Width="14"
+                            Height="14"
+                            CornerRadius="4"
+                            BorderBrush="#55FFFFFF"
+                            BorderThickness="0.8"
+                            Background="#FFFFFFFF"
+                            VerticalAlignment="Center"
+                            Margin="0,0,7,0"/>
+                    <TextBlock x:Name="HexLabel"
+                               Text="#FFFFFF"
+                               Foreground="#F5FFFFFF"
+                               FontFamily="Consolas"
+                               FontSize="12"
+                               FontWeight="Bold"
+                               VerticalAlignment="Center"/>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </Canvas>
+</Window>

@@ -1,0 +1,254 @@
+//! Win32 browser-URL UIA seam for media snapshot pipelines.
+
+/// Browser tab snapshot collected via UI Automation.
+#[derive(Debug, Clone, Default)]
+pub struct BrowserTabUrl {
+    /// Extracted/normalized tab URL.
+    pub url: String,
+    /// Whether URL/title references Spotify.
+    pub spotify: bool,
+}
+
+/// Browser chrome UIA snapshot.
+#[derive(Debug, Clone, Default)]
+pub struct BrowserChromeResult {
+    /// Selected media or fallback URL.
+    pub url: String,
+    /// Address bar URL.
+    pub address: String,
+    /// Toolbar element count.
+    pub toolbar_count: i32,
+    /// Collected tab snapshots.
+    pub tabs: Vec<BrowserTabUrl>,
+    /// Whether address bar or any tab references Spotify.
+    pub spotify: bool,
+}
+
+/// Scans a browser window for address bar URL and open tab URLs via UI Automation.
+#[must_use]
+pub fn scan_browser_chrome(hwnd: isize, firefox: bool) -> Option<BrowserChromeResult> {
+    #[cfg(all(windows, not(miri)))]
+    {
+        win32_scan::scan_browser_chrome(hwnd, firefox)
+    }
+    #[cfg(not(all(windows, not(miri))))]
+    {
+        let _ = (hwnd, firefox);
+        None
+    }
+}
+
+#[cfg(all(windows, not(miri)))]
+mod win32_scan {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::ffi::c_void;
+
+    use vnotch_core::media::platform::{
+        is_address_bar_value, is_media_url, looks_like_url, normalize_url,
+    };
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize,
+    };
+    use windows::Win32::System::Variant::VT_BSTR;
+    use windows::Win32::UI::Accessibility::{
+        CUIAutomation, IUIAutomation, IUIAutomationCondition, IUIAutomationElement,
+        TreeScope_Children, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
+        UIA_HelpTextPropertyId, UIA_LegacyIAccessibleValuePropertyId, UIA_NamePropertyId,
+        UIA_PROPERTY_ID, UIA_TabItemControlTypeId, UIA_ToolBarControlTypeId,
+        UIA_ValueValuePropertyId,
+    };
+
+    use super::{BrowserChromeResult, BrowserTabUrl};
+
+    const MAX_CHROME_DEPTH: usize = 6;
+    const MAX_CHROME_VISITED: usize = 256;
+
+    struct ThreadUia {
+        _com: Option<ComInit>,
+        api: IUIAutomation,
+        true_cond: IUIAutomationCondition,
+    }
+
+    struct ComInit;
+    impl Drop for ComInit {
+        fn drop(&mut self) {
+            // SAFETY: Paired with `CoInitializeEx` on the same thread.
+            unsafe { CoUninitialize() };
+        }
+    }
+
+    thread_local! {
+        static THREAD_UIA: RefCell<Option<ThreadUia>> = const { RefCell::new(None) };
+    }
+
+    fn init_thread_uia() -> Option<ThreadUia> {
+        // SAFETY: Initializing COM on this thread if not already initialized.
+        let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let com = hr.is_ok().then_some(ComInit);
+        // SAFETY: Creating in-proc `CUIAutomation` instance and universal child condition.
+        unsafe {
+            let api: IUIAutomation =
+                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+            let true_cond = api.CreateTrueCondition().ok()?;
+            Some(ThreadUia {
+                _com: com,
+                api,
+                true_cond,
+            })
+        }
+    }
+
+    pub fn scan_browser_chrome(hwnd_val: isize, firefox: bool) -> Option<BrowserChromeResult> {
+        if hwnd_val == 0 {
+            return None;
+        }
+        THREAD_UIA.with(|slot| {
+            let mut borrow = slot.borrow_mut();
+            if borrow.is_none() {
+                *borrow = init_thread_uia();
+            }
+            let uia = borrow.as_ref()?;
+            let hwnd = windows::Win32::Foundation::HWND(hwnd_val as *mut c_void);
+            // SAFETY: Wrapping caller `HWND` in UIA root element.
+            let root: IUIAutomationElement = unsafe { uia.api.ElementFromHandle(hwnd) }.ok()?;
+            let out = bfs_browser_chrome(root, &uia.true_cond, firefox);
+            Some(finish_chrome_result(out))
+        })
+    }
+
+    fn bfs_browser_chrome(
+        root: IUIAutomationElement,
+        cond: &IUIAutomationCondition,
+        firefox: bool,
+    ) -> BrowserChromeResult {
+        let mut out = BrowserChromeResult::default();
+        let mut queue = VecDeque::with_capacity(64);
+        queue.push_back((root, 0usize));
+        let mut visited = 0usize;
+        while let Some((parent, depth)) = queue.pop_front() {
+            if depth >= MAX_CHROME_DEPTH || visited >= MAX_CHROME_VISITED {
+                continue;
+            }
+            step_browser_children(
+                &parent,
+                cond,
+                (depth, firefox, &mut visited),
+                &mut (&mut queue, &mut out),
+            );
+        }
+        out
+    }
+
+    fn step_browser_children(
+        parent: &IUIAutomationElement,
+        cond: &IUIAutomationCondition,
+        (depth, firefox, visited): (usize, bool, &mut usize),
+        (queue, out): &mut (
+            &mut VecDeque<(IUIAutomationElement, usize)>,
+            &mut BrowserChromeResult,
+        ),
+    ) {
+        // SAFETY: Shallow `TreeScope_Children` query avoids materializing web-page DOM subtrees.
+        let Ok(children) = (unsafe { parent.FindAll(TreeScope_Children, cond) }) else {
+            return;
+        };
+        // SAFETY: Reading valid COM element array length.
+        let len = unsafe { children.Length() }.unwrap_or(0);
+        for i in 0..len {
+            if *visited >= MAX_CHROME_VISITED {
+                break;
+            }
+            *visited += 1;
+            // SAFETY: `i < len` on valid COM array.
+            let Ok(child) = (unsafe { children.GetElement(i) }) else {
+                continue;
+            };
+            // SAFETY: Querying control type on valid COM element.
+            let Ok(ctrl) = (unsafe { child.CurrentControlType() }) else {
+                continue;
+            };
+            if ctrl == UIA_DocumentControlTypeId {
+                continue;
+            }
+            inspect_browser_ctrl(&child, ctrl, firefox, out);
+            queue.push_back((child, depth + 1));
+        }
+    }
+
+    fn inspect_browser_ctrl(
+        elem: &IUIAutomationElement,
+        ctrl: windows::Win32::UI::Accessibility::UIA_CONTROLTYPE_ID,
+        firefox: bool,
+        out: &mut BrowserChromeResult,
+    ) {
+        if ctrl == UIA_ToolBarControlTypeId {
+            out.toolbar_count += 1;
+        } else if ctrl == UIA_TabItemControlTypeId {
+            out.tabs.push(inspect_tab_item(elem));
+        } else if ctrl == UIA_EditControlTypeId && out.address.is_empty() {
+            let mut val = prop_str(elem, UIA_ValueValuePropertyId);
+            if val.is_empty() {
+                val = prop_str(elem, UIA_LegacyIAccessibleValuePropertyId);
+            }
+            if (firefox && !val.trim().is_empty()) || (!firefox && is_address_bar_value(&val)) {
+                out.address = normalize_url(&val);
+            }
+        }
+    }
+
+    fn inspect_tab_item(elem: &IUIAutomationElement) -> BrowserTabUrl {
+        let name = prop_str(elem, UIA_NamePropertyId);
+        let help = prop_str(elem, UIA_HelpTextPropertyId);
+        let val = prop_str(elem, UIA_ValueValuePropertyId);
+        let raw = [help.as_str(), name.as_str(), val.as_str()]
+            .into_iter()
+            .find(|s| looks_like_url(s))
+            .unwrap_or("");
+        let norm = if raw.is_empty() {
+            String::new()
+        } else {
+            normalize_url(raw)
+        };
+        let spotify = norm.to_ascii_lowercase().contains("open.spotify.com")
+            || name.to_ascii_lowercase().contains("spotify");
+        BrowserTabUrl { url: norm, spotify }
+    }
+
+    fn prop_str(elem: &IUIAutomationElement, id: UIA_PROPERTY_ID) -> String {
+        // SAFETY: Valid UIA element property lookup.
+        let Ok(val) = (unsafe { elem.GetCurrentPropertyValue(id) }) else {
+            return String::new();
+        };
+        // SAFETY: `vt == VT_BSTR` guarantees active `bstrVal`.
+        unsafe {
+            if val.Anonymous.Anonymous.vt == VT_BSTR {
+                val.Anonymous.Anonymous.Anonymous.bstrVal.to_string()
+            } else {
+                String::new()
+            }
+        }
+    }
+
+    fn finish_chrome_result(mut out: BrowserChromeResult) -> BrowserChromeResult {
+        let mut spotify = out
+            .address
+            .to_ascii_lowercase()
+            .contains("open.spotify.com");
+        if !out.address.is_empty() && is_media_url(&out.address) {
+            out.url = out.address.clone();
+        }
+        for tab in &out.tabs {
+            spotify |= tab.spotify;
+            if out.url.is_empty() && !tab.url.is_empty() && is_media_url(&tab.url) {
+                out.url = tab.url.clone();
+            }
+        }
+        if out.url.is_empty() {
+            out.url = out.address.clone();
+        }
+        out.spotify = spotify;
+        out
+    }
+}

@@ -22,10 +22,10 @@ Built with **.NET 10 (WPF)** and a high-performance **Rust native engine (`vnotc
 
 ## Key Features
 
-### Real-Time Hardware Monitoring
-- **Main Interface Telemetry Strip**: Displays live **Battery Percentage** (with charging/AC status indicator), **CPU Temperature (°C)**, and **GPU Temperature (°C)** directly on the expanded notch interface with adaptive color thresholds.
-- **On-Demand Sampling**: Hardware sensors (`PDH Thermal Zone` + `D3DKMT` adapter performance queries in Rust) pause automatically when the notch collapses so idle CPU usage stays near zero.
-- **Detailed System Monitor Popup**: Click the telemetry strip or System Monitor widget for CPU/GPU/Disk sparklines, RAM usage, network throughput, drive free-space pills, and top resource consumers.
+### Real-Time Hardware Monitoring (Idle Collapsed Pill & Expanded HUD)
+- **Idle / Minimized Notch Pill Telemetry**: When no media is playing, the default collapsed notch pill displays live **Battery Percentage** (with dynamic Battery level icon), **CPU Temperature (°C)** (with CPU microchip icon), and **GPU Temperature (°C)** (with thermometer icon) side-by-side with adaptive cool/warm/hot color states.
+- **Auto-Fitting Dynamic Pill Width**: The collapsed notch smoothly widens automatically when needed so hardware icons and temperatures never clip or overlap, and transitions seamlessly when media starts playing.
+- **Expanded Telemetry & Popup**: Also surfaces live readings in the expanded notch view and detailed **System Monitor Popup** (CPU/GPU/Disk sparklines, RAM usage, network throughput, drives, and top processes), backed by low-overhead Rust `PDH Thermal Zone` + `D3DKMT` adapter queries whenever the pill is visible.
 
 ### Media Playback Controls & Live Activity
 - **Universal Media Session Controls**: Play/Pause, Next, Previous, interactive seek bar, scrolling track marquee, and album artwork directly in the expanded notch view.
@@ -93,7 +93,7 @@ dotnet test Tests/VNotch.Tests.csproj -c Release
 | **GitHub Repository** | [https://github.com/ghoshshovon80-lang/v-mac-notch](https://github.com/ghoshshovon80-lang/v-mac-notch) |
 | **Discord Community** | [https://discord.gg/KW2n6pPSf](https://discord.gg/KW2n6pPSf) |
 | **Facebook Profile** | [https://www.facebook.com/share/1A2nXjcFwF/](https://www.facebook.com/share/1A2nXjcFwF/) |
-| **Bug Reports & Feature Requests** | [GitHub Issues](https://github.com/ghoshshovon80-lang/v-mac-notch/issues) |
+| **Bug Reports & Source** | [GitHub Issues & Repository](https://github.com/ghoshshovon80-lang/v-mac-notch) |
 
 ---
 

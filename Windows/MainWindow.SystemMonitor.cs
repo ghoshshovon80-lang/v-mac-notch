@@ -25,6 +25,7 @@ public partial class MainWindow
             Section = SystemMonitorWidgetContent,
             DetailsHost = SystemMonitorDetailsHost,
             TelemetryStripElement = MainHardwareTelemetryStrip,
+            CollapsedTelemetryElement = CollapsedHardwarePanel,
             TelemetryStripUpdater = stats => UpdateMainHardwareTelemetry(stats, _displayedBattery)
         };
 
@@ -33,6 +34,10 @@ public partial class MainWindow
         if (MainHardwareTelemetryStrip != null)
         {
             MainHardwareTelemetryStrip.IsVisibleChanged += SystemMonitorWidget_IsVisibleChanged;
+        }
+        if (CollapsedHardwarePanel != null)
+        {
+            CollapsedHardwarePanel.IsVisibleChanged += SystemMonitorWidget_IsVisibleChanged;
         }
         UpdateMainHardwareTelemetry(null, _displayedBattery);
     }
@@ -43,6 +48,10 @@ public partial class MainWindow
         if (MainHardwareTelemetryStrip != null)
         {
             MainHardwareTelemetryStrip.IsVisibleChanged -= SystemMonitorWidget_IsVisibleChanged;
+        }
+        if (CollapsedHardwarePanel != null)
+        {
+            CollapsedHardwarePanel.IsVisibleChanged -= SystemMonitorWidget_IsVisibleChanged;
         }
         _systemMonitorPresenter?.Dispose();
         _systemMonitorPresenter = null;
@@ -55,7 +64,10 @@ public partial class MainWindow
     {
         // Effective visibility includes the parent page and window, so changing
         // widgets, navigating away, collapsing and hiding all release sampling.
-        bool needed = _isDebugModeEnabled || SystemMonitorWidgetContent.IsVisible || (MainHardwareTelemetryStrip?.IsVisible == true);
+        bool needed = _isDebugModeEnabled ||
+                      SystemMonitorWidgetContent.IsVisible ||
+                      (MainHardwareTelemetryStrip?.IsVisible == true) ||
+                      (CollapsedHardwarePanel?.IsVisible == true);
         if (needed && !_systemMonitorModule.IsRunning)
             _systemMonitorModule.Start();
         else if (!needed && _systemMonitorModule.IsRunning)

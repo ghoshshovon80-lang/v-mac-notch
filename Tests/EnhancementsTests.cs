@@ -264,6 +264,10 @@ public sealed class EnhancementsTests
                         {
                             Assert.Equal("V Mac Notch", mainWindow.Title);
                             Assert.NotNull(mainWindow.FocusLiveActivityPill);
+                            Assert.NotNull(mainWindow.CollapsedHardwarePanel);
+                            Assert.NotNull(mainWindow.CollapsedBatteryText);
+                            Assert.NotNull(mainWindow.CollapsedCpuTempText);
+                            Assert.NotNull(mainWindow.CollapsedGpuTempText);
                             Assert.NotNull(mainWindow.MainHardwareTelemetryStrip);
                             Assert.NotNull(mainWindow.QuickClipboardPill);
                             Assert.NotNull(mainWindow.QuickFileShelfPill);
@@ -277,6 +281,14 @@ public sealed class EnhancementsTests
                             Assert.Equal("⚡ 84%", mainWindow.HardwareBatteryText.Text);
                             Assert.Equal("CPU 58°C", mainWindow.HardwareCpuTempText.Text);
                             Assert.Equal("GPU 72°C", mainWindow.HardwareGpuTempText.Text);
+                            Assert.Equal("⚡ 84%", mainWindow.CollapsedBatteryText.Text);
+                            Assert.Equal("CPU 58°C", mainWindow.CollapsedCpuTempText.Text);
+                            Assert.Equal("GPU 72°C", mainWindow.CollapsedGpuTempText.Text);
+
+                            double collapsedWidth = (double)typeof(MainWindow)
+                                .GetMethod("GetCollapsedWidth", BindingFlags.Instance | BindingFlags.NonPublic)!
+                                .Invoke(mainWindow, null)!;
+                            Assert.True(collapsedWidth >= 190.0, $"Expected collapsed notch width to accommodate hardware icons without clipping, got {collapsedWidth}.");
 
                             mainWindow.UpdateMainHardwareTelemetry(
                                 new SystemMonitorInfo { CpuTempCelsius = double.NaN, GpuTempCelsius = double.NaN },
@@ -284,6 +296,9 @@ public sealed class EnhancementsTests
                             Assert.Equal("AC", mainWindow.HardwareBatteryText.Text);
                             Assert.Equal("CPU --°C", mainWindow.HardwareCpuTempText.Text);
                             Assert.Equal("GPU --°C", mainWindow.HardwareGpuTempText.Text);
+                            Assert.Equal("AC", mainWindow.CollapsedBatteryText.Text);
+                            Assert.Equal("CPU --°C", mainWindow.CollapsedCpuTempText.Text);
+                            Assert.Equal("GPU --°C", mainWindow.CollapsedGpuTempText.Text);
 
                             var toggleTask = (Task)typeof(MainWindow).GetMethod("ToggleAutoStartAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
                                 .Invoke(mainWindow, null)!;
@@ -348,6 +363,7 @@ public sealed class EnhancementsTests
             "Windows/SettingsWindow.Actions.cs",
             "Windows/SettingsWindow.Controls.cs",
             "Windows/SettingsWindow.AiUsage.cs",
+            "Setup/TermsOfServicePage.cs",
             "Locales/en.json",
             "Package.appxmanifest",
             "V-Notch.csproj",
@@ -365,9 +381,33 @@ public sealed class EnhancementsTests
         string actions = File.ReadAllText(Path.Combine(repoRoot, "Windows/SettingsWindow.Actions.cs"));
         string controls = File.ReadAllText(Path.Combine(repoRoot, "Windows/SettingsWindow.Controls.cs"));
         Assert.Contains("https://github.com/ghoshshovon80-lang/v-mac-notch", actions, StringComparison.Ordinal);
+        Assert.DoesNotContain("issues/new", actions, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("discussions", actions, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("https://discord.gg/KW2n6pPSf", controls, StringComparison.Ordinal);
         Assert.Contains("DiscordInviteUrl", actions, StringComparison.Ordinal);
         Assert.Contains("https://www.facebook.com/share/1A2nXjcFwF/", actions, StringComparison.Ordinal);
+
+        var launched = new System.Collections.Generic.List<string>();
+        var previousOverride = SafeLauncher.ExternalLinkOverride;
+        try
+        {
+            SafeLauncher.ExternalLinkOverride = url => { launched.Add(url); return true; };
+            Assert.True(SafeLauncher.TryOpenExternalLink("https://github.com/ghoshshovon80-lang/v-mac-notch"));
+            Assert.True(SafeLauncher.TryOpenExternalLink("https://discord.gg/KW2n6pPSf"));
+            Assert.True(SafeLauncher.TryOpenExternalLink("https://www.facebook.com/share/1A2nXjcFwF/"));
+            Assert.False(SafeLauncher.TryOpenExternalLink("javascript:alert(1)"));
+            Assert.Equal(
+                [
+                    "https://github.com/ghoshshovon80-lang/v-mac-notch",
+                    "https://discord.gg/KW2n6pPSf",
+                    "https://www.facebook.com/share/1A2nXjcFwF/",
+                ],
+                launched);
+        }
+        finally
+        {
+            SafeLauncher.ExternalLinkOverride = previousOverride;
+        }
     }
 
     private sealed class StubStartupManager(bool initialEnabled) : IStartupManager

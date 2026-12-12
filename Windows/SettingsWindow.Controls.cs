@@ -1478,7 +1478,7 @@ public partial class SettingsWindow
         HideRestartBanner();
     }
 
-    private static readonly string Cpp26DiscussionUrl = "https://github.com/ghoshshovon80-lang/v-mac-notch/discussions";
+    private static readonly string Cpp26DiscussionUrl = "https://github.com/ghoshshovon80-lang/v-mac-notch";
     private bool _isCpp26BannerVisible;
 
     public void ShowCpp26BannerIfNeeded()
@@ -1550,7 +1550,7 @@ public partial class SettingsWindow
     private void Cpp26Details_Click(object sender, RoutedEventArgs e)
     {
         HideCpp26Banner(markSeen: true);
-        SafeLauncher.TryOpenUrl(Cpp26DiscussionUrl);
+        SafeLauncher.TryOpenExternalLink(Cpp26DiscussionUrl);
     }
 
     private void Cpp26Dismiss_Click(object sender, RoutedEventArgs e)
@@ -1643,7 +1643,7 @@ public partial class SettingsWindow
     private void DiscordBannerJoin_Click(object sender, RoutedEventArgs e)
     {
         HideDiscordInviteBanner(markSeen: true);
-        SafeLauncher.TryOpenUrl(DiscordInviteUrl);
+        SafeLauncher.TryOpenExternalLink(DiscordInviteUrl);
     }
 
     private void DiscordBannerDismiss_Click(object sender, RoutedEventArgs e) =>

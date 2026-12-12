@@ -30,6 +30,46 @@ public static class SafeLauncher
         return LaunchValidatedUri(uri);
     }
 
+    internal static Func<string, bool>? ExternalLinkOverride { get; set; }
+
+    /// <summary>
+    /// Opens an explicit user-clicked external URL (GitHub, Discord, Facebook, docs)
+    /// via validated native ShellExecute or <see cref="Process.Start"/> fallback.
+    /// </summary>
+    public static bool TryOpenExternalLink(string? url)
+    {
+        if (!IsSafeUrl(url, out Uri? uri) || uri is null)
+        {
+            RuntimeLog.Warn(LogCategory, $"Blocked attempt to launch unsafe external link: {url}");
+            return false;
+        }
+
+        string safeTarget = uri.AbsoluteUri;
+        if (ExternalLinkOverride is { } overrideLauncher)
+        {
+            return overrideLauncher(safeTarget);
+        }
+
+        if (LauncherNative.TryOpenUrl(safeTarget, allowExternal: true))
+        {
+            return true;
+        }
+
+        try
+        {
+            using var proc = Process.Start(new ProcessStartInfo(safeTarget)
+            {
+                UseShellExecute = true
+            });
+            return true;
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or PlatformNotSupportedException)
+        {
+            RuntimeLog.Warn(LogCategory, $"Process.Start fallback failed for '{safeTarget}': {ex.Message}");
+            return false;
+        }
+    }
+
     public static bool TryOpenUrl(Uri? uri)
     {
         if (!IsSafeUri(uri))

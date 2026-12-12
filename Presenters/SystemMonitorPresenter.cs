@@ -22,6 +22,7 @@ public sealed record SystemMonitorViewRefs(
     public SystemMonitorShelfViewRefs? Shelf { get; init; }
     public ContentControl? DetailsHost { get; init; }
     public FrameworkElement? TelemetryStripElement { get; init; }
+    public FrameworkElement? CollapsedTelemetryElement { get; init; }
     public Action<SystemMonitorInfo>? TelemetryStripUpdater { get; init; }
 }
 
@@ -68,6 +69,7 @@ public sealed class SystemMonitorPresenter : IDisposable
         if (refs.Section != null) refs.Section.IsVisibleChanged += OnVisibilityChanged;
         if (refs.Shelf != null) refs.Shelf.Section.IsVisibleChanged += OnVisibilityChanged;
         if (refs.TelemetryStripElement != null) refs.TelemetryStripElement.IsVisibleChanged += OnVisibilityChanged;
+        if (refs.CollapsedTelemetryElement != null) refs.CollapsedTelemetryElement.IsVisibleChanged += OnVisibilityChanged;
         AttachTrack(refs.CpuBar);
         AttachTrack(refs.RamBar);
         if (refs.Shelf != null)
@@ -100,7 +102,8 @@ public sealed class SystemMonitorPresenter : IDisposable
 
         bool primaryVisible = refs.Section?.IsVisible ?? true;
         bool shelfVisible = refs.Shelf?.Section.IsVisible == true;
-        bool stripVisible = refs.TelemetryStripElement?.IsVisible == true;
+        bool stripVisible = (refs.TelemetryStripElement?.IsVisible == true) ||
+                            (refs.CollapsedTelemetryElement?.IsVisible == true);
         if (!primaryVisible && !shelfVisible && !stripVisible) return;
         string cpuText = $"{Math.Round(stats.CpuPercent)}%";
 
@@ -294,6 +297,7 @@ public sealed class SystemMonitorPresenter : IDisposable
         if (refs == null) return;
         if (refs.Section != null) refs.Section.IsVisibleChanged -= OnVisibilityChanged;
         if (refs.TelemetryStripElement != null) refs.TelemetryStripElement.IsVisibleChanged -= OnVisibilityChanged;
+        if (refs.CollapsedTelemetryElement != null) refs.CollapsedTelemetryElement.IsVisibleChanged -= OnVisibilityChanged;
         refs.CpuBar.BeginAnimation(FrameworkElement.WidthProperty, null);
         refs.RamBar.BeginAnimation(FrameworkElement.WidthProperty, null);
         if (refs.Shelf is { } shelf)

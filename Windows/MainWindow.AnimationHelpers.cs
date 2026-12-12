@@ -606,11 +606,22 @@ public partial class MainWindow
 
     private double GetCollapsedWidth()
     {
-        double width = _settings.EnableDynamicIslandMode
+        double baseWidth = _settings.EnableDynamicIslandMode
             ? _settings.DynamicIslandWidth
             : _settings.Width;
 
-        return width;
+        if (!_isMusicCompactMode && CollapsedHardwarePanel != null)
+        {
+            CollapsedHardwarePanel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            double requiredWidth = Math.Ceiling(CollapsedHardwarePanel.DesiredSize.Width) + 28.0;
+            if (_privacyIndicatorsVisible)
+            {
+                requiredWidth += 22.0;
+            }
+            return Math.Max(baseWidth, requiredWidth);
+        }
+
+        return baseWidth;
     }
 
     private double GetCollapsedHeight()

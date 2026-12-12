@@ -2134,6 +2134,7 @@ public partial class MainWindow
         bool suppressCompactThumbnailMotion = IsCountdownCompletionVisualActive;
         bool animateCompactThumbnailRevealOnCollapse = RevealArtworkOnCollapse(suppressCompactThumbnailMotion);
 
+        _collapsedWidth = GetCollapsedWidth();
         var plan = CreateCollapsePlan(generation, animFps);
 
         AnimateCollapsedShell(plan, currentWidth, currentHeight,

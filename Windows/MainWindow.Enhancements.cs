@@ -248,62 +248,115 @@ public partial class MainWindow
         var stats = info ?? _latestHardwareStats;
         var activeBattery = battery ?? _displayedBattery;
 
+        string batteryText;
+        SolidColorBrush batteryBrush;
+        double batteryFillWidth;
+
+        if (activeBattery is { HasBattery: true } bat)
+        {
+            string prefix = bat.IsPowerConnected ? "⚡ " : string.Empty;
+            batteryText = $"{prefix}{bat.Percentage}%";
+            batteryBrush = GetBatteryBrush(bat.Percentage);
+            batteryFillWidth = Math.Clamp(bat.Percentage / 100.0 * 9.8, 1.6, 9.8);
+        }
+        else if (stats is { HasBattery: true } sBat && sBat.BatteryPercent >= 0)
+        {
+            string prefix = (sBat.IsPluggedIn || sBat.IsCharging) ? "⚡ " : string.Empty;
+            batteryText = $"{prefix}{sBat.BatteryPercent}%";
+            batteryBrush = GetBatteryBrush(sBat.BatteryPercent);
+            batteryFillWidth = Math.Clamp(sBat.BatteryPercent / 100.0 * 9.8, 1.6, 9.8);
+        }
+        else
+        {
+            batteryText = "AC";
+            batteryBrush = _hardwareAcBrush;
+            batteryFillWidth = 9.8;
+        }
+
+        string cpuText;
+        SolidColorBrush cpuBrush;
+        if (stats != null && double.IsFinite(stats.CpuTempCelsius))
+        {
+            cpuText = $"CPU {Math.Round(stats.CpuTempCelsius):0}°C";
+            cpuBrush = GetThermalBrush(stats.CpuTempCelsius);
+        }
+        else
+        {
+            cpuText = "CPU --°C";
+            cpuBrush = _hardwareMutedBrush;
+        }
+
+        string gpuText;
+        SolidColorBrush gpuBrush;
+        if (stats != null && double.IsFinite(stats.GpuTempCelsius))
+        {
+            gpuText = $"GPU {Math.Round(stats.GpuTempCelsius):0}°C";
+            gpuBrush = GetThermalBrush(stats.GpuTempCelsius);
+        }
+        else
+        {
+            gpuText = "GPU --°C";
+            gpuBrush = _hardwareMutedBrush;
+        }
+
         if (HardwareBatteryText != null && HardwareBatteryDot != null)
         {
-            if (activeBattery is { HasBattery: true } bat)
-            {
-                string prefix = bat.IsPowerConnected ? "⚡ " : string.Empty;
-                HardwareBatteryText.Text = $"{prefix}{bat.Percentage}%";
-                HardwareBatteryDot.Background = bat.Percentage <= 20
-                    ? _hardwareHotBrush
-                    : bat.Percentage <= 40
-                        ? _hardwareWarmBrush
-                        : _hardwareCoolBrush;
-            }
-            else if (stats is { HasBattery: true } sBat && sBat.BatteryPercent >= 0)
-            {
-                string prefix = (sBat.IsPluggedIn || sBat.IsCharging) ? "⚡ " : string.Empty;
-                HardwareBatteryText.Text = $"{prefix}{sBat.BatteryPercent}%";
-                HardwareBatteryDot.Background = sBat.BatteryPercent <= 20
-                    ? _hardwareHotBrush
-                    : sBat.BatteryPercent <= 40
-                        ? _hardwareWarmBrush
-                        : _hardwareCoolBrush;
-            }
-            else
-            {
-                HardwareBatteryText.Text = "AC";
-                HardwareBatteryDot.Background = _hardwareAcBrush;
-            }
+            HardwareBatteryText.Text = batteryText;
+            HardwareBatteryDot.Background = batteryBrush;
         }
-
         if (HardwareCpuTempText != null && HardwareCpuTempDot != null)
         {
-            if (stats != null && double.IsFinite(stats.CpuTempCelsius))
-            {
-                HardwareCpuTempText.Text = $"CPU {Math.Round(stats.CpuTempCelsius):0}°C";
-                HardwareCpuTempDot.Background = GetThermalBrush(stats.CpuTempCelsius);
-            }
-            else
-            {
-                HardwareCpuTempText.Text = "CPU --°C";
-                HardwareCpuTempDot.Background = _hardwareMutedBrush;
-            }
+            HardwareCpuTempText.Text = cpuText;
+            HardwareCpuTempDot.Background = cpuBrush;
         }
-
         if (HardwareGpuTempText != null && HardwareGpuTempDot != null)
         {
-            if (stats != null && double.IsFinite(stats.GpuTempCelsius))
-            {
-                HardwareGpuTempText.Text = $"GPU {Math.Round(stats.GpuTempCelsius):0}°C";
-                HardwareGpuTempDot.Background = GetThermalBrush(stats.GpuTempCelsius);
-            }
-            else
-            {
-                HardwareGpuTempText.Text = "GPU --°C";
-                HardwareGpuTempDot.Background = _hardwareMutedBrush;
-            }
+            HardwareGpuTempText.Text = gpuText;
+            HardwareGpuTempDot.Background = gpuBrush;
         }
+
+        if (CollapsedBatteryText != null && CollapsedBatteryFillRect != null)
+        {
+            CollapsedBatteryText.Text = batteryText;
+            CollapsedBatteryFillRect.Width = batteryFillWidth;
+            CollapsedBatteryFillRect.Fill = batteryBrush;
+        }
+        if (CollapsedCpuTempText != null && CollapsedCpuIconPath != null)
+        {
+            CollapsedCpuTempText.Text = cpuText;
+            CollapsedCpuIconPath.Stroke = cpuBrush;
+        }
+        if (CollapsedGpuTempText != null && CollapsedGpuIconPath != null)
+        {
+            CollapsedGpuTempText.Text = gpuText;
+            CollapsedGpuIconPath.Stroke = gpuBrush;
+        }
+
+        SyncIdleCollapsedHardwareWidth();
+    }
+
+    private void SyncIdleCollapsedHardwareWidth()
+    {
+        if (_cleanedUp || _isExpanded || _isAnimating || _isMusicCompactMode) return;
+        if (_compactPillArbiter.ActiveSlot != CompactPillSlot.None) return;
+        if (CollapsedContent?.Visibility != Visibility.Visible || NotchBorder == null) return;
+
+        double targetWidth = GetCollapsedWidth();
+        if (Math.Abs(targetWidth - _collapsedWidth) >= 1.0 ||
+            Math.Abs((double.IsFinite(NotchBorder.Width) ? NotchBorder.Width : 0.0) - targetWidth) >= 1.0)
+        {
+            _collapsedWidth = targetWidth;
+            NotchBorder.BeginAnimation(WidthProperty, null);
+            NotchBorder.Width = _collapsedWidth;
+            UpdateNotchClip();
+        }
+    }
+
+    private static SolidColorBrush GetBatteryBrush(int percentage)
+    {
+        if (percentage <= 20) return _hardwareHotBrush;
+        if (percentage <= 40) return _hardwareWarmBrush;
+        return _hardwareCoolBrush;
     }
 
     private static SolidColorBrush GetThermalBrush(double celsius)
